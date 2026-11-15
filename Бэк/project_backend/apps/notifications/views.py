@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from .energy import BASELINE_DAYS, MIN_BASELINE_DAYS
 from .curve import normalize_rule
 from .hourly import available_dates
+from .quality_data import DataPending
 from .preview import preview_curve
 from .models import DailyConsumptionReport, NotificationPreference
 
@@ -23,7 +24,13 @@ class PreferenceInput(serializers.Serializer):
 
     def validate_baseline(self, value):
         try:
-            return normalize_rule(value)
+            rule=normalize_rule(value)
+            if rule['data_mode']=='available':
+                from .quality_data import meter_options
+                allowed={r['sensor_name'] for r in meter_options()}
+                if not set(rule['meters'])<=allowed:
+                    raise ValueError('Выберите существующие электросчётчики')
+            return rule
         except ValueError as error:
             raise serializers.ValidationError(str(error)) from error
 
@@ -103,6 +110,14 @@ class CurveInput(PreferenceInput):
     day = serializers.DateField(required=True)
 
 
+class MeterOptionsView(APIView):
+    permission_classes=[IsAuthenticated]
+
+    def get(self,request):
+        from .quality_data import meter_options
+        return Response({'meters':meter_options()})
+
+
 class CurvePreviewView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -119,6 +134,8 @@ class CurvePreviewView(APIView):
         threshold = data.validated_data.get('threshold_percent', preference.threshold_percent if preference else Decimal(30))
         try:
             result = preview_curve(data.validated_data['day'],rule,threshold)
+        except DataPending as error:
+            return Response({'state':'pending','detail':str(error)},status=202)
         except ValueError as error:
             return Response({'detail':str(error)},status=400)
         return Response(result)

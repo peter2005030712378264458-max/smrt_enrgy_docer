@@ -131,13 +131,13 @@ describe('history and failure UX', () => {
 
 describe('live refresh lifecycle', () => {
   it('refreshes an unchanged live preview and stops after an edit', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     notificationsRequest.mockImplementation(async (path,payload) => path==='settings/' ?
       { ...settings,...payload,legacy_rule:true,baseline:{...DEFAULT_RULE,mode:'live'} } :
       path==='preview/'?{}:{results:[],count:0,page_size:20})
     mount()
     await screen.findByRole('img')
     expect(screen.getByText(/Пока сохранено прежнее суточное правило/)).toBeInTheDocument()
-    vi.useFakeTimers()
     try {
       const count=previewNotifications.mock.calls.length
       await act(async()=>{await vi.advanceTimersByTimeAsync(60000)})
@@ -148,4 +148,33 @@ describe('live refresh lifecycle', () => {
       expect(previewNotifications).toHaveBeenCalledTimes(edited)
     } finally { vi.useRealTimers() }
   })
+})
+
+describe('available energy controls', () => {
+  it('requires explicit meter selection and two independent thresholds', async () => {
+    const user=userEvent.setup()
+    notificationsRequest.mockImplementation(async (path,payload) => path==='settings/' ? {...settings,...payload} :
+      path==='meters/' ? {meters:[{sensor_name:'Meter A',model:'Electric'}]} : path==='preview/' ? {last_day:'2026-10-30'} : {results:[],count:0,page_size:20})
+    mount()
+    await user.click(await screen.findByLabelText('Сравнивать доступные измерения с учётом полноты'))
+    await user.click(screen.getByRole('button',{name:'Рассчитать и показать'}))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Выберите хотя бы один')
+    await user.click(await screen.findByLabelText(/Meter A/))
+    expect(screen.getByLabelText('Минимальное покрытие часа, %')).toHaveValue(90)
+    expect(screen.getByLabelText('Минимальная доля счётчиков, %')).toHaveValue(90)
+    await user.clear(screen.getByLabelText('Минимальная доля счётчиков, %'))
+    await user.type(screen.getByLabelText('Минимальная доля счётчиков, %'),'80')
+    await user.click(screen.getByRole('button',{name:'Рассчитать и показать'}))
+    expect(previewNotifications.mock.calls.at(-1)[0].baseline).toMatchObject({data_mode:'available',meters:['Meter A'],min_time_percent:'90',min_meters_percent:'80'})
+    expect(notificationsRequest.mock.calls.filter(([,payload])=>payload)).toHaveLength(0)
+  })
+})
+
+it('shows stored coverage and original scope from report history', async () => {
+  const snapshot={...result,data_mode:'available',warning:'Сохранённое предупреждение о покрытии',rule:{...DEFAULT_RULE,data_mode:'available',meters:['A']},curve:[{...result.curve[0],anomaly:false,reason:'',participating_meters:['A'],selected_meters:1,excluded_meters:[],coverage_percent:{A:95}}]}
+  notificationsRequest.mockImplementation(async path=>path==='settings/'?settings:path==='preview/'?{last_day:'2026-10-30'}:{results:[{id:1,day:'2026-10-30',status:'normal',baseline_dates:[],baseline_snapshot:snapshot,explanation:'Исторический результат',email_status:'not_required'}],count:1,page_size:20})
+  mount()
+  expect(await screen.findByText('Сохранённое предупреждение о покрытии')).toBeInTheDocument()
+  expect(screen.getByText('Выбранные счётчики: A.')).toBeInTheDocument()
+  expect(screen.getByText('A: 95,00%')).toBeInTheDocument()
 })

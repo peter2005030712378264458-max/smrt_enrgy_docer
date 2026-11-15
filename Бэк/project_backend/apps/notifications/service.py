@@ -17,8 +17,16 @@ LOG = logging.getLogger(__name__)
 
 
 def message_text(report):
+    if report.status=='data_unavailable':
+        snapshot=report.delivery_snapshot or report.baseline_snapshot
+        return (f"Smart Energy: невозможно выполнить сравнение потребления\n"
+                f"Дата сообщения по Москве: {report.day:%d.%m.%Y}\n"
+                f"Проверяемый день: {snapshot.get('day','—')}\n"
+                f"Причина: {report.explanation}\n"
+                "Это сообщение о данных, а не об отклонении потребления или доказанной поломке.\n"
+                "Подробности доступны на странице уведомлений. Не чаще одного сообщения за день Москвы.")
     if report.baseline_snapshot:
-        snapshot = report.baseline_snapshot
+        snapshot = report.delivery_snapshot or report.baseline_snapshot
         rule = snapshot['rule']
         methods = {'mean':'среднее','median':'медиана','linear':'линейный тренд'}
         readings = '\n'.join(f"{point['time']}: факт {point['actual_kwh']} кВт·ч, ожидается {point['expected_kwh']} кВт·ч"
@@ -29,6 +37,7 @@ def message_text(report):
                 f"Метод: {methods[rule['method']]}; {period}; режим: {rule['mode']}\n"
                 f"Порог: {report.threshold_percent}%; абсолютный порог: {rule['absolute_threshold']} кВт·ч\n"
                 f"Часы отклонений: {hours}\n{readings}\n{report.explanation}\n"
+                f"{snapshot.get('warning','')}\n"
                 "Подробные значения и даты базы сравнения сохранены на странице уведомлений.")
 
     deviation = (f'{report.deviation_percent:+.2f}%' if report.deviation_percent is not None
@@ -52,10 +61,12 @@ def deliver_report(report_id):
     with transaction.atomic():
         preference = NotificationPreference.objects.select_for_update().select_related('user').get(user_id=owner)
         report = DailyConsumptionReport.objects.select_for_update().get(pk=report_id)
-        if not preference.effective_enabled or not preference.user.is_active or report.status != 'critical':
+        is_data=report.status=='data_unavailable'
+        if not preference.effective_enabled or not preference.user.is_active or report.status not in ('critical','data_unavailable'):
             return
         expected_key = rule_key(preference.baseline_config,preference.threshold_percent) if preference.baseline_config else ''
-        if report.configuration_key != expected_key:
+        report_key=report.baseline_snapshot.get('configuration_key') if is_data else report.configuration_key
+        if report_key != expected_key:
             return
         if report.email_status not in ('pending', 'failed') or report.email_attempts >= 5:
             return
@@ -88,14 +99,16 @@ def deliver_report(report_id):
     try:
         domain = parseaddr(settings.DEFAULT_FROM_EMAIL)[1].rpartition('@')[2] or 'notifications.local'
         message_id = f'<smart-energy-report-{report.pk}-{report.created_at:%Y%m%d%H%M%S%f}@{domain}>'
-        message = EmailMessage(f'Smart Energy: отклонение потребления за {report.day:%d.%m.%Y}',
+        subject=(f'Smart Energy: невозможно выполнить сравнение — {report.day:%d.%m.%Y}' if is_data
+                 else f'Smart Energy: отклонение потребления за {report.day:%d.%m.%Y}')
+        message = EmailMessage(subject,
             message_text(report), settings.DEFAULT_FROM_EMAIL, [report.email_to], connection=connection,
             headers={'Message-ID': message_id})
         # Recheck enabled immediately before sending; hold lock through SMTP.
         with transaction.atomic():
             preference = NotificationPreference.objects.select_for_update().select_related('user').get(user_id=owner)
             current_key = rule_key(preference.baseline_config,preference.threshold_percent) if preference.baseline_config else ''
-            if not preference.effective_enabled or not preference.user.is_active or current_key != report.configuration_key:
+            if not preference.effective_enabled or not preference.user.is_active or current_key != report_key:
                 DailyConsumptionReport.objects.filter(pk=report_id).update(email_status='pending')
                 return
             message.to = [preference.user.email]

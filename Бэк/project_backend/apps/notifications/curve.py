@@ -7,13 +7,31 @@ import json
 
 DEFAULT_RULE = {'method': 'mean', 'window_mode': 'last_n', 'history_days': 7,
     'date_from': None, 'date_to': None, 'day_group': 'day_type', 'minimum_days': 1,
-    'mode': 'daily', 'absolute_threshold': '0'}
+    'mode': 'daily', 'absolute_threshold': '0', 'data_mode':'strict', 'meters':[],
+    'min_time_percent':'90', 'min_meters_percent':'90'}
 
 
 def normalize_rule(value):
     if not isinstance(value, dict) or set(value) - set(DEFAULT_RULE):
         raise ValueError('Неизвестные настройки кривой')
     rule = {**DEFAULT_RULE, **value}
+    if rule['data_mode'] not in ('strict','available'):
+        raise ValueError('Неизвестный режим данных')
+    meters = rule['meters']
+    if (not isinstance(meters,list) or len(meters)>500 or
+            any(not isinstance(m,str) or not m or len(m)>255 for m in meters) or
+            len(set(meters)) != len(meters)):
+        raise ValueError('Некорректный состав счётчиков')
+    if rule['data_mode']=='available' and not meters:
+        raise ValueError('Выберите хотя бы один электросчётчик')
+    rule['meters'] = sorted(meters)
+    for field in ('min_time_percent','min_meters_percent'):
+        try:
+            number = Decimal(str(rule[field]))
+            if not number.is_finite() or not 0 <= number <= 100: raise ValueError()
+        except (DecimalException,TypeError,ValueError):
+            raise ValueError('Полнота должна быть числом от 0 до 100') from None
+        rule[field] = format(number.normalize(),'f')
     for key, choices in {'method': ('mean','median','linear'), 'window_mode': ('last_n','range'),
                          'day_group': ('day_type','weekday','all'), 'mode': ('daily','live')}.items():
         if rule[key] not in choices:
@@ -45,7 +63,10 @@ def normalize_rule(value):
 
 
 def rule_key(rule, threshold):
-    return hashlib.sha256(json.dumps({'rule':normalize_rule(rule),'threshold':str(Decimal(str(threshold)).normalize())},
+    normalized=normalize_rule(rule)
+    if normalized['data_mode']=='strict':
+        normalized={k:v for k,v in normalized.items() if k not in ('data_mode','meters','min_time_percent','min_meters_percent')}
+    return hashlib.sha256(json.dumps({'rule':normalized,'threshold':str(Decimal(str(threshold)).normalize())},
         sort_keys=True).encode()).hexdigest()
 
 
@@ -96,6 +117,9 @@ def evaluate_curve(day, hours, rule, threshold, closed_hours=24):
         raise ValueError('Процентный порог должен быть от 0.01 до 10000')
     if type(closed_hours) is not int or not 0 <= closed_hours <= 24:
         raise ValueError('Некорректное число завершённых часов')
+    if rule['data_mode']=='available':
+        from .quality_curve import evaluate_available
+        return evaluate_available(day,hours,rule,threshold,closed_hours)
     begin, finish = history_bounds(day, rule)
     candidates = sorted((d for d in hours if begin <= d < finish and same_group(d,day,rule['day_group'])), reverse=True)
     if rule['window_mode'] == 'last_n':

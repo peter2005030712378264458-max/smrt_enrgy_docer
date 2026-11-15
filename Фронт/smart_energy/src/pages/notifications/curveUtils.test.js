@@ -26,3 +26,18 @@ describe('notification display and rule validation', () => {
     for (const threshold of ['0','-1','NaN','10001']) expect(ruleErrors({ ...draft({}),threshold_percent:threshold },'2026-11-03','2026-11-04').length).toBeGreaterThan(0)
   })
 })
+
+it('shows available energy without treating it as eligible for comparison', () => {
+  const [partial, zero, missing, compared] = chartPoints([
+    {actual_kwh:null,display_kwh:'12.5',expected_kwh:null},
+    {actual_kwh:null,display_kwh:0,expected_kwh:null},
+    {actual_kwh:null,display_kwh:null,expected_kwh:null},
+    {actual_kwh:10,display_kwh:12,expected_kwh:9},
+  ])
+  expect(partial.available_only_kwh).toBe(12.5)
+  expect(partial.actual_kwh).toBeNull()
+  expect(partial.expected_kwh).toBeNull()
+  expect(zero.available_only_kwh).toBe(0)
+  expect(missing.available_only_kwh).toBeNull()
+  expect(compared.available_only_kwh).toBeNull()
+})

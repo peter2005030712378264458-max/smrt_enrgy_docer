@@ -130,6 +130,13 @@ class Controller:
                 raise ValueError('Неизвестные параметры отчёта')
             return REPORTS.get(self, params.get('period', ['day'])[0],
                                refresh=params.get('refresh', ['0'])[0] == '1')
+        if method == 'GET' and route == ['notification-meters']:
+            from .notification_data import electrical_meters, profile_settings
+            settings, _ = profile_settings(self)
+            return {'meters': electrical_meters(self, settings)}
+        if method == 'POST' and route == ['notification-data']:
+            from .notification_data import READER
+            return READER.get(self, body)
         if method == 'GET' and route == ['live-hours']:
             from .live import live_hours
             return live_hours(self)

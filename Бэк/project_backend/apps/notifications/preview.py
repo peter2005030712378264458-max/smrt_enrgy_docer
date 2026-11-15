@@ -16,6 +16,13 @@ def preview_curve(day, rule, threshold, now=None):
         raise ValueError('Выберите завершённые сутки или режим проверки в течение дня')
     if rule['mode']=='live' and day != now.date():
         raise ValueError('Оперативный режим проверяет текущий день')
+    if rule['data_mode']=='available':
+        from .quality_data import quality_hours
+        hours,as_of=quality_hours(day,rule,now)
+        closed=now.hour if rule['mode']=='live' else 24
+        result=evaluate_curve(day,hours,rule,threshold,closed)
+        result.update(as_of=as_of,threshold_percent=str(threshold))
+        return result
     begin, finish = history_bounds(day, rule)
     hours = load_hours(begin,finish) if begin < finish else {}
     source = {}

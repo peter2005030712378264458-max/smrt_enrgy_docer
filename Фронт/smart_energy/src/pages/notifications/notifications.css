@@ -33,3 +33,9 @@
 
 .notifications-table table { min-width: 760px; }
 .notifications-table th, .notifications-table td:first-child { white-space: nowrap; }
+
+.notification-meter-picker { border: 1px solid currentColor; border-radius: 12px; padding: 16px; margin: 16px 0; min-width: 0; }
+.notification-meter-picker input[type="search"] { display: block; max-width: 100%; width: 100%; }
+.notification-meter-options { max-height: 240px; overflow: auto; margin-top: 12px; }
+.notification-meter-options label { display: flex; gap: 8px; align-items: center; padding: 6px 0; overflow-wrap: anywhere; }
+.notification-meter-options small { opacity: .7; }

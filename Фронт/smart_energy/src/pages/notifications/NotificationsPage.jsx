@@ -8,7 +8,7 @@ import ConsumptionCurve from './ConsumptionCurve.jsx'
 import { DEFAULT_RULE, moscowDay, percentage, ruleErrors } from './curveUtils.js'
 import './notifications.css'
 
-const STATUS = { insufficient: 'Недостаточно данных', normal: 'В пределах порога', critical: 'Критическое отклонение' }
+const STATUS = { insufficient: 'Недостаточно данных', normal: 'В пределах порога', critical: 'Критическое отклонение', data_unavailable: 'Невозможно выполнить сравнение' }
 const MAIL = { not_required: 'Не требуется', pending: 'Ожидает отправки', sending: 'Отправляется',
   sent: 'Передано почтовому серверу', failed: 'Ошибка подключения к почте', unknown: 'Доставка неизвестна' }
 const METHODS = { mean: 'Среднее по каждому часу', median: 'Медиана по каждому часу', linear: 'Линейный тренд по каждому часу' }
@@ -29,15 +29,45 @@ export default function NotificationsPage() {
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const sequence = useRef(0)
+  const pendingRequest = useRef(null)
+  const [reading, setReading] = useState('')
+  const [meters, setMeters] = useState([])
+  const [meterSearch, setMeterSearch] = useState('')
+
+  useEffect(() => {
+    if (draft?.baseline.data_mode !== 'available') return undefined
+    let active = true
+    notificationsRequest('meters/').then(value => { if (active) setMeters(value.meters) })
+      .catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [draft?.baseline.data_mode])
 
   const calculate = useCallback(async (nextDay, nextDraft) => {
     if (nextDraft.baseline.mode === 'live') { nextDay = moscowDay(); setDay(nextDay) }
     const errors = ruleErrors(nextDraft, nextDay)
     if (errors.length) { setPreviewError(errors.join(' ')); return }
+    pendingRequest.current?.abort()
+    const controller = new AbortController()
+    pendingRequest.current = controller
     const id = ++sequence.current
+    setReading('')
     setPreviewing(true); setPreviewError('')
     try {
-      const result = await previewNotifications({ day: nextDay, baseline: nextDraft.baseline, threshold_percent: nextDraft.threshold_percent })
+      let result
+      for (let attempt = 0; attempt < 210; attempt += 1) {
+        result = await previewNotifications({ day: nextDay, baseline: nextDraft.baseline, threshold_percent: nextDraft.threshold_percent }, { signal: controller.signal })
+        if (id !== sequence.current) return
+        if (result.state !== 'pending') break
+        setReading(result.detail || 'Чтение покрытия и энергии…')
+        await new Promise((resolve, reject) => {
+          const abort = () => { clearTimeout(timer); reject(new DOMException('Отменено', 'AbortError')) }
+          const timer = setTimeout(() => { controller.signal.removeEventListener('abort', abort); resolve() }, 3000)
+          controller.signal.addEventListener('abort', abort, { once: true })
+          if (controller.signal.aborted) abort()
+        })
+      }
+      if (result.state === 'pending') throw new Error('Проверка занимает слишком много времени. Повторите позже.')
+      setReading('')
       if (id === sequence.current) { setPreview(result); setStale(false) }
     } catch (e) { if (id === sequence.current) setPreviewError(e.message) }
     finally { if (id === sequence.current) setPreviewing(false) }
@@ -58,7 +88,7 @@ export default function NotificationsPage() {
       } catch (e) { if (active) setError(e.message) }
     }
     load()
-    return () => { active = false; sequence.current += 1 }
+    return () => { active = false; sequence.current += 1; pendingRequest.current?.abort() }
   }, [calculate])
 
   useEffect(() => {
@@ -71,6 +101,9 @@ export default function NotificationsPage() {
     return () => { active = false; clearInterval(timer) }
   }, [page])
 
+  const availablePoints = preview?.data_mode === 'available'
+    ? preview.curve.filter(point => point.display_kwh != null && Number.isFinite(Number(point.display_kwh))) : []
+  const availableEnergy = availablePoints.reduce((sum, point) => sum + Number(point.display_kwh), 0)
   const previewDay = preview?.day
   useEffect(() => {
     if (draft?.baseline.mode !== 'live' || stale || !previewDay) return undefined
@@ -78,7 +111,7 @@ export default function NotificationsPage() {
     return () => clearInterval(timer)
   }, [calculate, draft, stale, previewDay])
 
-  function invalidate() { sequence.current += 1; setPreviewing(false); setStale(true); setNotice(''); setPreviewError('') }
+  function invalidate() { pendingRequest.current?.abort(); setReading(''); sequence.current += 1; setPreviewing(false); setStale(true); setNotice(''); setPreviewError('') }
   function changeRule(key, value) {
     invalidate()
     setDraft(current => {
@@ -116,6 +149,15 @@ export default function NotificationsPage() {
             calculate(day, draft)
           }
         }}>
+          <label className="notifications-toggle"><input type="checkbox" checked={draft.baseline.data_mode === 'available'} onChange={e => changeRule('data_mode', e.target.checked ? 'available' : 'strict')} />Сравнивать доступные измерения с учётом полноты</label>
+          {draft.baseline.data_mode === 'available' && <fieldset className="notification-meter-picker">
+            <legend>Электросчётчики правила ({draft.baseline.meters.length})</legend>
+            <label>Поиск счётчика<input type="search" value={meterSearch} onChange={e => setMeterSearch(e.target.value)} /></label>
+            <div className="notifications-actions"><button type="button" onClick={() => changeRule('meters', [...new Set([...draft.baseline.meters, ...meters.filter(m => m.sensor_name.toLowerCase().includes(meterSearch.toLowerCase())).map(m => m.sensor_name)])])}>Выбрать найденные</button><button type="button" onClick={() => changeRule('meters', [])}>Очистить выбор</button></div>
+            <div className="notification-meter-options">{meters.filter(m => m.sensor_name.toLowerCase().includes(meterSearch.toLowerCase())).map(m => <label key={m.sensor_name}><input type="checkbox" checked={draft.baseline.meters.includes(m.sensor_name)} onChange={e => changeRule('meters', e.target.checked ? [...draft.baseline.meters, m.sensor_name] : draft.baseline.meters.filter(name => name !== m.sensor_name))} />{m.sensor_name}<small>{m.model}</small></label>)}</div>
+            {!meters.length && <p>Справочник загружается или недоступен. Устройства автоматически не выбираются.</p>}
+            <p>Выбирайте нужные счётчики. Потеря устройства не удаляет его из сохранённой группы.</p>
+          </fieldset>}
           <div className="notifications-controls">
             <label>Режим проверки<select value={draft.baseline.mode} onChange={e => changeRule('mode', e.target.value)}>
               <option value="daily">После завершения суток</option><option value="live">В течение дня — завершённые часы</option>
@@ -135,6 +177,10 @@ export default function NotificationsPage() {
             <label>Сопоставимость дней<select value={draft.baseline.day_group} onChange={e => changeRule('day_group', e.target.value)}>
               <option value="day_type">Рабочие с рабочими, выходные с выходными</option><option value="weekday">Тот же день недели</option><option value="all">Все дни</option>
             </select></label>
+            {draft.baseline.data_mode === 'available' && <>
+              <label>Минимальное покрытие часа, %<input type="number" required min="0" max="100" step="any" value={draft.baseline.min_time_percent} onChange={e => changeRule('min_time_percent', e.target.value)} /></label>
+              <label>Минимальная доля счётчиков, %<input type="number" required min="0" max="100" step="any" value={draft.baseline.min_meters_percent} onChange={e => changeRule('min_meters_percent', e.target.value)} /></label>
+            </>}
             <label>Минимум дней на каждый час<input type="number" required min="1" max="60" value={draft.baseline.minimum_days} onChange={e => changeRule('minimum_days', Number(e.target.value))} /></label>
             <label>Порог отклонения, %<input type="number" required min="0.01" max="10000" step="0.01" value={draft.threshold_percent} onChange={e => { invalidate(); setDraft({ ...draft, threshold_percent: e.target.value }) }} /></label>
             <label>Минимальное отклонение, кВт·ч<input type="number" required min="0" max="1000000000" step="any" value={draft.baseline.absolute_threshold} onChange={e => changeRule('absolute_threshold', e.target.value)} /></label>
@@ -145,6 +191,7 @@ export default function NotificationsPage() {
           <div className="notifications-actions">
             <button type="button" disabled={previewing} onClick={() => calculate(day, draft)}>{previewing ? 'Получение данных…' : 'Рассчитать и показать'}</button>
           </div>
+          {reading && <p role="status">{reading} Первое чтение истории может занять несколько минут.</p>}
           {previewError && <p className="notifications-message error" role="alert">{previewError}</p>}
           {stale && <p className="notifications-message" role="status">Настройки изменены. Пересчитайте график — ниже предыдущий результат.</p>}
           {preview && <div aria-busy={previewing} className={stale ? 'notification-preview stale' : 'notification-preview'}>
@@ -153,15 +200,30 @@ export default function NotificationsPage() {
               <p>Факт за проверяемые часы: <strong>{formatNumber(preview.energy_kwh, 3)} кВт·ч</strong></p>
               <p>Ожидается по кривой: <strong>{formatNumber(preview.average_kwh, 3)} кВт·ч</strong></p>
               <p>Сопоставлено часов: <strong>{preview.checked_hours} из {preview.closed_hours}</strong></p>
+              {availablePoints.length > 0 && <p>Доступная энергия по группе: <strong>{formatNumber(availableEnergy, 3)} кВт·ч</strong> · за {availablePoints.length} ч.</p>}
               <p>Дней в выборке: <strong>{preview.baseline_dates.length}</strong></p>
             </div>
+            {availablePoints.length > 0 && preview.checked_hours === 0 && <p className="notifications-message" role="status">
+              Показаны доступные измерения без оценки отклонения. {preview.data_problem || preview.curve.find(point => point.reason)?.reason}
+              {' '}Порог полноты не пройден или нет сопоставимой истории; письма об отклонении по этим точкам не отправляются.
+            </p>}
+            {preview.warning && <p className="notifications-message" role="status">{preview.warning}</p>}
+            {preview.data_mode === 'available' && <p>Факт и кривая относятся к одному подмножеству счётчиков для каждого часа. Сумма по доступным часам не является полной энергией суток. Время относится к чтению источника; ранее сохранённые агрегаты могут иметь другой снимок данных.</p>}
             <ConsumptionCurve points={preview.curve} />
             <p>{preview.explanation} Пропуски остаются пропусками; измеренный ноль отображается как ноль. Получено: {formatDateTime(preview.as_of)}.</p>
             <details><summary>Почасовые данные и отклонения</summary><div className="notifications-table"><table>
-              <thead><tr><th>Час</th><th>Факт, кВт·ч</th><th>Ожидается, кВт·ч</th><th>Отклонение</th><th>Дней</th><th>Результат</th></tr></thead>
+              <thead><tr><th>Час</th><th>Факт, кВт·ч</th><th>Ожидается, кВт·ч</th><th>Отклонение</th><th>Дней</th><th>Результат</th>{preview.data_mode === 'available' && <><th>Доступно по группе, кВт·ч</th><th>Состав и покрытие</th></>}</tr></thead>
               <tbody>{preview.curve.map(point => <tr key={point.hour} className={point.anomaly ? 'notification-anomaly' : ''}>
                 <td>{point.time}</td><td>{formatNumber(point.actual_kwh, 3)}</td><td>{formatNumber(point.expected_kwh, 3)}</td>
                 <td>{percentage(point.deviation_percent)}</td><td>{point.sample_count}</td><td>{point.reason || (point.anomaly ? 'Превышен порог' : 'В пределах порога')}</td>
+                {preview.data_mode === 'available' && <><td>{formatNumber(point.display_kwh, 3)}</td><td>
+                  {point.participating_meters.length} из {point.selected_meters} · {formatNumber(point.meters_percent)}%
+                  <details><summary>Счётчики и полнота</summary>
+                    <p>Исключены: {point.excluded_meters.join(', ') || 'Нет'}</p>
+                    {Object.entries(point.coverage_percent).map(([meter, value]) => <p key={meter}>{meter}: {formatNumber(value, 2)}%</p>)}
+                    {point.reference_samples.map(sample => <div key={sample.day}><strong>{dateLabel(sample.day)}</strong>{Object.entries(sample.coverage_percent).map(([meter, value]) => <p key={meter}>{meter}: {formatNumber(value, 2)}%</p>)}</div>)}
+                  </details></td></>}
+
               </tr>)}</tbody>
             </table></div></details>
             <details><summary>Данные дней, вошедших в функцию ({preview.reference_days.length})</summary><div className="notifications-table"><table>
@@ -171,6 +233,7 @@ export default function NotificationsPage() {
           </div>}
           <h3>Автоматическая проверка</h3>
           <label className="notifications-toggle"><input type="checkbox" checked={draft.enabled} onChange={e => setDraft({ ...draft, enabled: e.target.checked })} />Включить фоновую проверку и письма</label>
+          <p>При невозможности сравнить ни один завершённый час, включая нехватку истории, придёт отдельное письмо о данных — не чаще одного за календарный день Москвы. Потеря отдельных счётчиков видна на сайте.</p>
           <p>Отчёты сохраняют версию настроек. В оперативном режиме отчёт обновляется по завершённым часам; письмо — не чаще одного раза за день для одной версии правила.</p>
           {!settings.mail_configured && <p className="notifications-message">SMTP не настроен: отчёты доступны в приложении, письма ожидают настройки почты.</p>}
           <p>Почта: {settings.email}. Сохранённое состояние: {settings.enabled ? 'Включено' : 'Выключено'}. Последняя проверка: {formatDateTime(settings.last_check_at)}.</p>
@@ -184,6 +247,15 @@ export default function NotificationsPage() {
           <td>{dateLabel(report.day)}</td><td>{report.baseline_snapshot?.rule ? `${report.baseline_snapshot.rule.mode === 'live' ? 'В течение дня' : 'За сутки'} · ${METHODS[report.baseline_snapshot.rule.method]}` : 'Прежнее суточное правило'}</td>
           <td>{formatNumber(report.energy_kwh, 3)}</td><td>{formatNumber(report.average_kwh, 3)}</td>
           <td>{STATUS[report.status]}<details><summary>Подробнее</summary><p>{report.explanation}</p><p>Порог: {report.threshold_percent}%. Даты: {report.baseline_dates.map(dateLabel).join(', ') || 'Нет подходящих дней'}.</p>
+            {report.baseline_snapshot?.data_mode === 'available' && <>
+              <p>{report.baseline_snapshot.warning}</p>
+              <p>Выбранные счётчики: {report.baseline_snapshot.rule.meters.join(', ')}.</p>
+              <details><summary>Сохранённые составы и покрытия</summary>{report.baseline_snapshot.curve.map(point => <div key={point.hour}>
+                <strong>{point.time}: {point.participating_meters.length} из {point.selected_meters}</strong>
+                <p>{point.reason || 'Час сопоставлен'}. Исключены: {point.excluded_meters.join(', ') || 'Нет'}.</p>
+                <p>{Object.entries(point.coverage_percent).map(([meter, value]) => `${meter}: ${formatNumber(value, 2)}%`).join('; ')}</p>
+              </div>)}</details>
+            </>}
             {report.delivery_snapshot?.anomaly_hours && <p>В письме отмечены часы: {report.delivery_snapshot.anomaly_hours.map(h => `${h}:00`).join(', ')}.</p>}
           </details></td><td>{MAIL[report.email_status] ?? report.email_status}{report.email_error && <p>{report.email_error}</p>}</td>
         </tr>)}</tbody></table></div>

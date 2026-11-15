@@ -11,6 +11,7 @@ from django.utils import timezone
 from .curve import normalize_rule, rule_key
 from .models import DailyConsumptionReport, NotificationPreference
 from .preview import preview_curve
+from .quality_data import DataPending
 
 LOG = logging.getLogger(__name__)
 
@@ -42,10 +43,20 @@ def run_curve_cycle(now):
                 if cache_key not in cache:
                     cache[cache_key] = preview_curve(day,rule,snapshot.threshold_percent,now)
                 result = cache[cache_key]
+            except DataPending:
+                continue
             except Exception as error:
                 # Keep one unavailable source from preventing all other reports/deliveries.
                 LOG.warning('Curve data unavailable: %s',type(error).__name__)
+                if rule['data_mode']=='available':
+                    from .data_alerts import record_data_problem
+                    record_data_problem(snapshot.pk,{'rule':rule,'day':str(day),'checked_hours':0,
+                        'closed_hours':now.astimezone(ZoneInfo('Europe/Moscow')).hour if rule['mode']=='live' else 24,
+                        'data_problem':'Источник недоступен или не удалось проверить качество. Данные не заменены нулями.'},now)
                 continue
+            if rule['data_mode']=='available':
+                from .data_alerts import record_data_problem
+                record_data_problem(snapshot.pk,result,now)
             with transaction.atomic():
                 preference = NotificationPreference.objects.select_for_update().get(pk=snapshot.pk)
                 if not preference.effective_enabled or rule_key(preference.baseline_config,preference.threshold_percent)!=signature:

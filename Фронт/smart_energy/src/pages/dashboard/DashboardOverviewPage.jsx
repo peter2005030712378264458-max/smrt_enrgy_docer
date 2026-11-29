@@ -2,7 +2,7 @@ import { useOutletContext } from 'react-router'
 import DeviceAvailabilityPanel from './DeviceAvailabilityPanel.jsx'
 import PowerTrendChart from '../../components/charts/PowerTrendChart.jsx'
 import RoomConsumptionChart from '../../components/charts/RoomConsumptionChart.jsx'
-import WeekdayConsumptionHeatmap from '../../components/charts/WeekdayConsumptionHeatmap.jsx'
+import DeviceCompletenessCalendar from './DeviceCompletenessCalendar.jsx'
 import {
   PERIOD_OPTIONS,
   formatDateLabel,
@@ -155,7 +155,7 @@ export default function DashboardOverviewPage() {
         </article>
       </section>
 
-      <WeekdayConsumptionHeatmap key={JSON.stringify(queryParams)} params={queryParams} ready={Boolean(filters && (period === 'all' || selectedDate))} />
+      <DeviceCompletenessCalendar />
 
       <section className="energy-content-grid energy-content-grid--secondary">
         <article className="energy-panel">

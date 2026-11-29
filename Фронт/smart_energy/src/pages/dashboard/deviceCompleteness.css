@@ -1,0 +1,34 @@
+.completeness-panel { position: relative; min-width: 0; margin-bottom: 20px; }
+.completeness-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.completeness-heading h2 { margin: 0; }
+.completeness-year { display: flex; flex-shrink: 0; align-items: center; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.completeness-year input { width: 68px; padding: 7px 2px; border: 0; text-align: center; background: transparent; color: var(--energy-text); font: inherit; font-size: .86rem; appearance: textfield; }
+.completeness-year input::-webkit-inner-spin-button, .completeness-year input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.completeness-year button { width: 28px; padding: 4px; border: 0; background: transparent; color: var(--energy-text-secondary); font-size: 1.35rem; cursor: pointer; }
+.completeness-year button:disabled { opacity: .3; cursor: default; }
+.completeness-year button:hover:not(:disabled) { background: var(--surface-subtle); }
+.completeness-scroll { overflow-x: auto; padding: 5px 2px 9px; }
+.completeness-body { min-width: 760px; }
+.completeness-months, .completeness-row { display: grid; grid-template-columns: 28px repeat(var(--calendar-weeks), minmax(0, 1fr)); gap: 3px; }
+.completeness-months { height: 25px; color: var(--energy-text-secondary); font-size: .7rem; }
+.completeness-row { margin-bottom: 3px; }
+.completeness-weekday { position: sticky; left: -2px; z-index: 1; display: flex; align-items: center; background: var(--surface-elevated); color: var(--energy-text-secondary); font-size: .68rem; }
+.completeness-cell { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 1px solid transparent; border-radius: 3px; background: color-mix(in srgb, var(--energy-primary) var(--completeness-intensity, 8%), var(--surface-subtle)); cursor: pointer; }
+.completeness-cell:hover { border-color: var(--energy-primary); }
+.completeness-cell:focus-visible, .completeness-year :focus-visible, .completeness-info:focus-visible { outline: 2px solid var(--energy-primary); outline-offset: 2px; }
+.completeness-cell--unknown, .completeness-legend__unknown { background: repeating-linear-gradient(135deg, var(--surface-subtle), var(--surface-subtle) 3px, var(--border) 3px, var(--border) 4px); }
+.completeness-cell--pending { background: var(--surface-subtle); border-color: var(--border); border-style: dotted; }
+.completeness-cell--future { background: transparent; border-color: var(--border); opacity: .35; }
+.completeness-cell--unfinished { background: var(--surface-subtle); border: 1px dashed var(--energy-text-secondary); }
+.completeness-legend { display: flex; align-items: center; justify-content: flex-end; gap: 7px; margin-top: 9px; color: var(--energy-text-secondary); font-size: .7rem; }
+.completeness-scale { width: 90px; height: 10px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in srgb, var(--energy-primary) 8%, var(--surface-subtle)), color-mix(in srgb, var(--energy-primary) 78%, var(--surface-subtle))); }
+.completeness-legend__unknown { width: 12px; height: 12px; margin-left: 8px; border-radius: 3px; }
+.completeness-info { display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; margin-left: 4px; border: 1px solid var(--border); border-radius: 50%; cursor: help; }
+.completeness-status { color: var(--energy-text-secondary); font-size: .78rem; padding: 0 0 8px; }
+.completeness-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--energy-text-secondary); font-size: .85rem; }
+.completeness-retry { border: 0; padding: 0 4px; background: transparent; color: var(--energy-text-secondary); font-size: 1rem; cursor: pointer; }
+.completeness-retry:disabled { opacity: .35; cursor: default; }
+.completeness-tooltip { position: fixed; z-index: 1000; width: max-content; max-width: 256px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-elevated); color: var(--energy-text); box-shadow: 0 6px 22px #0002; font-size: .75rem; line-height: 1.55; pointer-events: none; }
+.completeness-tooltip div:first-child { font-weight: 600; }
+.completeness-tooltip div:nth-child(n+3) { color: var(--energy-text-secondary); font-size: .7rem; }
+@media (max-width: 600px) { .completeness-heading h2 { font-size: 1rem; } .completeness-heading { gap: 8px; } .completeness-year input { width: 52px; } .completeness-year button { width: 24px; } }

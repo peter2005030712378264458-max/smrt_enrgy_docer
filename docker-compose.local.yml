@@ -67,6 +67,7 @@ services:
       - host.docker.internal:host-gateway
     volumes:
       - adapter-state:/home/adapter/state
+      - adapter-calendar-cache:/home/adapter/calendar-cache
       - ./deploy/local/private/connection_key:/run/secrets/connection_key:ro
     depends_on:
       ssh:
@@ -110,3 +111,4 @@ services:
 volumes:
   django-secret:
   adapter-state:
+  adapter-calendar-cache:

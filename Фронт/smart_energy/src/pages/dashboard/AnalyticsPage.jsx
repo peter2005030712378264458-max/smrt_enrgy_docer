@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useOutletContext } from 'react-router'
 import {
   ANALYTICS_ALTERNATIVE_OPTIONS,
@@ -9,8 +10,48 @@ import {
   getRoomLabel,
   textOrFallback,
 } from './dashboardUtils.js'
+import CorrelationMatrixPanel from './CorrelationMatrixPanel.jsx'
+import SavedTestResultsPanel, { SaveTestResult } from './SavedTestResultsPanel.jsx'
+import './analytics.css'
+
+const MODES = [
+  ['comparison', 'Сравнение периодов'],
+  ['correlation', 'Корреляции'],
+  ['saved', 'Сохранённые результаты'],
+]
+const ALPHAS = ['0.10', '0.05', '0.01']
 
 export default function AnalyticsPage() {
+  const { availableDates, filters, loadSavedAnalyticsSettings } = useOutletContext()
+  const [mode, setMode] = useState('comparison')
+
+  function applySettings(parameters) {
+    loadSavedAnalyticsSettings(parameters)
+    setMode('comparison')
+  }
+
+  return (
+    <section className="energy-view active">
+      <header className="energy-topbar"><h1>Аналитика</h1></header>
+      <nav className="analytics-modes" aria-label="Возможности аналитики">
+        {MODES.map(([value, label]) => (
+          <button key={value} type="button" className="energy-ghost-button" aria-pressed={mode === value} onClick={() => setMode(value)}>{label}</button>
+        ))}
+      </nav>
+      {mode === 'comparison' ? <PeriodComparisonPanel /> : null}
+      {mode === 'correlation' ? <CorrelationMatrixPanel defaultMonth={availableDates.at(-1)?.slice(0, 7) ?? ''} /> : null}
+      {mode === 'saved' ? (
+        <SavedTestResultsPanel
+          onLoadSettings={applySettings}
+          settingsReady={Boolean(filters)}
+          renderResult={(entry) => <AnalyticsResult result={entry.result} context={entry} />}
+        />
+      ) : null}
+    </section>
+  )
+}
+
+function PeriodComparisonPanel() {
   const {
     filters,
     selectedDataName,
@@ -40,33 +81,30 @@ export default function AnalyticsPage() {
   } = useOutletContext()
 
   return (
-    <section className="energy-view active">
-      <header className="energy-topbar">
-        <div><h1>Аналитика</h1></div>
-        <div className="energy-toolbar">
-          <label className="energy-control energy-control--wide">
-            <span>Счетчик</span>
-            <select value={selectedDataName} onChange={(event) => resetDependentFilters(event.target.value)} disabled={!filters}>
-              <option value="all">Все счетчики</option>
-              {filters?.devices.map((device) => <option value={device.data_name} key={device.data_name}>{getDeviceLabel(device)}</option>)}
-            </select>
-          </label>
-          <label className="energy-control">
-            <span>Помещение</span>
-            <select value={selectedRoom} onChange={(event) => { setSelectedRoom(event.target.value); setSelectedDataName('all') }} disabled={!filters || selectedDataName !== 'all'}>
-              <option value="all">Все помещения</option>
-              {filters?.rooms.map((room) => <option value={room.room} key={room.room}>{getRoomLabel(room)}</option>)}
-            </select>
-          </label>
-          <label className="energy-control">
-            <span>Расширенное название помещения</span>
-            <select value={selectedConsumerClass} onChange={(event) => { setSelectedConsumerClass(event.target.value); setSelectedDataName('all') }} disabled={!filters || selectedDataName !== 'all'}>
-              <option value="all">Все классы</option>
-              {filters?.consumer_classes.map((item) => <option value={item.consumer_class} key={item.consumer_class}>{textOrFallback(item.consumer_class)}</option>)}
-            </select>
-          </label>
-        </div>
-      </header>
+    <>
+      <div className="energy-toolbar analytics-comparison-filters">
+        <label className="energy-control energy-control--wide">
+          <span>Счетчик</span>
+          <select value={selectedDataName} onChange={(event) => resetDependentFilters(event.target.value)} disabled={!filters}>
+            <option value="all">Все счетчики</option>
+            {filters?.devices.map((device) => <option value={device.data_name} key={device.data_name}>{getDeviceLabel(device)}</option>)}
+          </select>
+        </label>
+        <label className="energy-control">
+          <span>Помещение</span>
+          <select value={selectedRoom} onChange={(event) => { setSelectedRoom(event.target.value); setSelectedDataName('all') }} disabled={!filters || selectedDataName !== 'all'}>
+            <option value="all">Все помещения</option>
+            {filters?.rooms.map((room) => <option value={room.room} key={room.room}>{getRoomLabel(room)}</option>)}
+          </select>
+        </label>
+        <label className="energy-control">
+          <span>Расширенное название помещения</span>
+          <select value={selectedConsumerClass} onChange={(event) => { setSelectedConsumerClass(event.target.value); setSelectedDataName('all') }} disabled={!filters || selectedDataName !== 'all'}>
+            <option value="all">Все классы</option>
+            {filters?.consumer_classes.map((item) => <option value={item.consumer_class} key={item.consumer_class}>{textOrFallback(item.consumer_class)}</option>)}
+          </select>
+        </label>
+      </div>
 
       {analyticsError ? <div className="energy-alert" role="alert">{analyticsError}</div> : null}
 
@@ -85,17 +123,23 @@ export default function AnalyticsPage() {
           <label className="energy-control">
             <span>Уровень значимости</span>
             <select value={analyticsAlpha} onChange={(event) => setAnalyticsAlpha(event.target.value)}>
-              <option value="0.10">0.10</option><option value="0.05">0.05</option><option value="0.01">0.01</option>
+              {ALPHAS.map((alpha) => <option key={alpha} value={alpha}>{alpha}</option>)}
+              {!ALPHAS.includes(analyticsAlpha) ? <option value={analyticsAlpha}>{analyticsAlpha}</option> : null}
             </select>
           </label>
           <button className="energy-ghost-button" type="submit" disabled={analyticsLoading || !filters}>{analyticsLoading ? 'Считаем...' : 'Сравнить'}</button>
         </div>
       </form>
 
-      {analyticsResult ? <AnalyticsResult result={analyticsResult} /> : (
+      {analyticsResult ? (
+        <>
+          <AnalyticsResult result={analyticsResult} context={analyticsResult.save_candidate} />
+          {analyticsResult.save_candidate ? <SaveTestResult key={analyticsResult.save_candidate.snapshot} candidate={analyticsResult.save_candidate} /> : null}
+        </>
+      ) : (
         <section className="energy-panel energy-analysis-placeholder"><div className="energy-panel__head compact"><div><h2>Выберите два периода</h2><p>После сравнения здесь появятся z-статистика, критическое значение и решение по выбранной гипотезе.</p></div></div></section>
       )}
-    </section>
+    </>
   )
 }
 
@@ -109,15 +153,17 @@ function PeriodFieldset({ legend, from, to, setFrom, setTo, dates }) {
   )
 }
 
-function AnalyticsResult({ result }) {
+function AnalyticsResult({ result, context }) {
   const nullHypothesis = {
     two_sided: 'H0: среднее потребление в двух периодах одинаковое',
     greater: 'H0: среднее потребление первого периода не больше второго',
     less: 'H0: среднее потребление первого периода не меньше второго',
   }[result.alternative] ?? result.hypothesis
 
+  const filters = Object.values(context?.parameters?.filters ?? {}).filter((value) => value && value !== 'all')
   return (
     <section className="energy-analysis-result">
+      {context ? <p className="analytics-meta">Расчёт {formatDateTime(context.calculated_at)} · {filters.join(' · ') || 'Все счётчики'}</p> : null}
       <section className="energy-kpi-grid">
         <Kpi className={result.reject_null ? 'energy-kpi-card accent-danger' : 'energy-kpi-card accent-primary'} label="Решение" value={result.reject_null ? 'Отвергаем H0' : 'Не отвергаем H0'} note={`${nullHypothesis}. ${result.alternative_hypothesis ?? ''}`} />
         <Kpi className={result.reject_null ? 'energy-kpi-card accent-danger' : 'energy-kpi-card accent-primary'} label="z статистическое" value={formatNumber(result.z_statistic, 3)} note="разность средних / стандартная ошибка" />

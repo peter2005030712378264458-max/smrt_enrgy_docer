@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { completenessFixture } from './completenessFixture.js'
 
 test.use({ timezoneId: 'America/Los_Angeles' })
 
@@ -26,7 +27,8 @@ async function setup(page, pending = false) {
         summary: { total: 16, no_data: 12, low_data: 3, unknown: 1, ok: 0 },
         from: '2026-11-04T00:00:00+03:00', to_exclusive: '2026-11-05T00:00:00+03:00', checked_at: '2026-11-05T00:30:00+03:00',
       }
-    } else if (path.endsWith('/filters/')) data = { date_range: { date_from: '2026-11-03T00:00:00+03:00', date_to: '2026-11-04T23:00:00+03:00' }, devices: [] }
+    } else if (path.endsWith('/device-completeness/')) data = completenessFixture()
+    else if (path.endsWith('/filters/')) data = { date_range: { date_from: '2026-11-03T00:00:00+03:00', date_to: '2026-11-04T23:00:00+03:00' }, devices: [] }
     else if (path.endsWith('/timeseries/')) data = { points: [] }
     else if (path.endsWith('/summary/')) data = { devices_count: 49 }
     else if (path.endsWith('/weekday-heatmap/')) data = { meters: [], count: 0 }

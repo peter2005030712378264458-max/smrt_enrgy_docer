@@ -115,6 +115,8 @@ services:
     environment:
       ENERGY_ADAPTER_HOST: '127.0.0.1'
       ENERGY_ADAPTER_PORT: '18002'
+    volumes:
+      - adapter-calendar-cache:/home/adapter/calendar-cache
     healthcheck:
       test:
         - CMD
@@ -182,3 +184,4 @@ secrets:
 volumes:
   vm42-postgres:
   vm42-django-secret:
+  adapter-calendar-cache:

@@ -130,6 +130,10 @@ class Controller:
                 raise ValueError('Неизвестные параметры отчёта')
             return REPORTS.get(self, params.get('period', ['day'])[0],
                                refresh=params.get('refresh', ['0'])[0] == '1')
+        if method == 'GET' and route == ['device-completeness']:
+            from .completeness import REPORTS, parse_parameters
+            year, refresh = parse_parameters(parse_qs(parts.query, keep_blank_values=True))
+            return REPORTS.get(self, year, refresh=refresh)
         if method == 'GET' and route == ['notification-meters']:
             from .notification_data import electrical_meters, profile_settings
             settings, _ = profile_settings(self)
@@ -176,6 +180,8 @@ class Controller:
                 conn.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE')
                 conn.execute('UPDATE profiles SET active=false WHERE active')
                 conn.execute('UPDATE profiles SET active=true WHERE id=%s', (route[1],))
+            from .completeness import REPORTS as calendar_reports
+            calendar_reports.invalidate()
             return self.store.profile(route[1])
         if route == ['schedule']:
             if method == 'GET':
@@ -275,6 +281,8 @@ def process_job(controller, job, stop_requested=None):
             raise ValueError('Состав справочника изменился; выполните новый предварительный расчёт')
     if job['kind'] == 'preview':
         store.query('UPDATE profiles SET validated=false WHERE id=%s', (job['profile_id'],))
+        from .completeness import REPORTS as calendar_reports
+        calendar_reports.invalidate()
     days = []
     def emit(event):
         if event['event'] == 'day':
@@ -289,6 +297,7 @@ def process_job(controller, job, stop_requested=None):
         raise RefreshError('В диапазоне нет завершённых суток; запись не выполнялась')
     if job['kind'] == 'preview':
         store.query('UPDATE profiles SET validated=true WHERE id=%s', (job['profile_id'],))
+        calendar_reports.invalidate()
 
 
 def worker(controller, stop):
@@ -384,6 +393,8 @@ def serve():
     server.daemon_threads = True
     thread = threading.Thread(target=worker, args=(controller, stop), daemon=True)
     thread.start()
+    from .completeness import REPORTS as calendar_reports
+    calendar_reports.start_maintenance(controller, stop)
     def shutdown(*_args):
         stop.set()
     signal.signal(signal.SIGTERM, shutdown)
@@ -393,4 +404,6 @@ def serve():
             server.handle_request()
     finally:
         server.server_close()
+        from .completeness import REPORTS as calendar_reports
+        calendar_reports.shutdown()
         thread.join()  # Let the current day commit or roll back before exit.

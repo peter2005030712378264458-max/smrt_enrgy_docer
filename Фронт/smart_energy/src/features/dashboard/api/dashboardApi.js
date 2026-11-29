@@ -66,6 +66,10 @@ export function getDeviceAvailability(period, { signal, refresh = false } = {}) 
   return getJson(`/device-availability/${buildQuery({ period, refresh: refresh ? '1' : '0' })}`, { signal })
 }
 
+export function getDeviceCompleteness(year, { signal, refresh = false } = {}) {
+  return getJson(`/device-completeness/${buildQuery({ year, refresh: refresh ? '1' : '0' })}`, { signal })
+}
+
 export function getDashboardSummary(params) {
   return getJson(`/summary/${buildQuery(params)}`)
 }

@@ -19,7 +19,7 @@ Root `spec.md`, `plan.md`, and `tasks.md` cover available-data aggregation and t
 
 - The browser calls Django under `/api/`; Vite proxies that prefix in development. Container Nginx terminates HTTPS, serves the SPA, and proxies `/api/`, `/admin/`, and `/static/` to Django. Django serves admin assets through WhiteNoise.
 - `/api/auth/` provides registration, login, refresh, profile, and logout. Keep access tokens in the existing in-memory auth store and refresh tokens in HttpOnly cookies. Reuse feature clients, `buildApiUrl`, and the shared refresh flow; preserve `credentials: 'include'` and the single retry after a 401.
-- Most `/api/consumption/dashboard/` endpoints read PostgreSQL directly through Django SQL helpers. The exception `/api/consumption/dashboard/device-availability/` proxies the adapter's private `/device-availability` reader and is available to every authenticated user. `/api/consumption/analytics/period-comparison/` resolves filters in Django and calls FastAPI's `/internal/analytics/period-comparison` through `httpx`; FastAPI reads hourly aggregates and performs the Z-test. It does not persist analysis results.
+- Most `/api/consumption/dashboard/` endpoints read PostgreSQL directly through Django SQL helpers. The exceptions `/api/consumption/dashboard/device-availability/` and `/api/consumption/dashboard/device-completeness/` proxy the adapter's private read-only readers and are available to every authenticated user. `/api/consumption/analytics/period-comparison/` resolves filters in Django and calls FastAPI's `/internal/analytics/period-comparison` through `httpx`; FastAPI reads hourly aggregates and performs the Z-test. It does not persist analysis results.
 - `/api/aggregation/` forwards an allowlisted set of operations to the adapter with `X-Internal-Token`. Management operations require `is_staff` via DRF `IsAdminUser`; the capabilities endpoint is available to authenticated users. Keep server-side permission checks even when the UI hides controls.
 - Django uses three database aliases: `default` for ORM/auth tables in `student` (default search path `student_schema,public`), `source` for metadata in `paradigm_db`, and `analytics` for hourly/daily aggregates in `student`. FastAPI reads aggregates via psycopg 3. The adapter writer reads raw `paradigm_db.public.electricity_sensor_readings` and replaces hourly/daily tables in `student_schema`. Its independent availability reader also reads `public.climate_sensor_data` and `public.meteo_sensor_data`. Control state uses `adapter_control` by default or an explicitly configured isolated schema.
 - Application Compose uses external PostgreSQL, normally reached through an SSH tunnel at `127.0.0.1:15432` on the host and `host.docker.internal:15432` in containers. It does not provision PostgreSQL, source metadata, or aggregate tables. Django migrations create ORM tables; `adapter init-control` separately installs the adapter control schema.
@@ -106,6 +106,7 @@ Name tests `test_*`; analytics files use `test_*.py`. Cover validation, authenti
 - The existing VM `.42` deployment completed this transition on 2026-10-31: both consumers use stored energy and the daily schedule is enabled. Legacy rows that could not be verified remain explicitly unverified. See `deploy/vm42/ADAPTER_UPDATE.md`; do not treat the original migration's disabled schedule/legacy flag as its current state.
 - On 2026-11-06 VM42 was updated to algorithm 3/control schema 2 with its database container, volumes and private configuration preserved. A fresh validated VM profile completed actual daily and repeat scheduled jobs for 2026-11-05 (4344 hourly/181 daily rows); automatic scheduling remains enabled. See `deploy/vm42/RELEASE_20261106.md` for profile/job IDs, backup, build-only host-network overlay and checks. The PC's VM SSH access currently uses `https://localhost:8444/`, separate from workstation HTTPS on 8443. Historical gaps outside that refreshed day were not repaired.
 - During that deployment the existing VM42 → VM50 source SSH tunnel intermittently lost connectivity and automatically reconnected; availability scans returned partial/unknown. A healthy container is only a point-in-time observation. Scheduled OperationalError failures retry up to five attempts at five-minute intervals, with old data/progress retained; this path has an isolated worker integration test. Do not claim external network reliability or a completed availability scan from writer success alone; consult the release record for the measured outcome.
+- On 2026-11-17 VM42 received branch `feature/notification-data-quality` (base commit `e0ab3d6e928b425a73015b23eb4a9de98df84516`). All five application containers were replaced; PostgreSQL/source-tunnel containers, signing key, private configuration and access rules were preserved. Row counts and full-row digests matched for all 21 application/control tables before background processing resumed (81059 hourly/3459 daily rows). No new migrations or history refresh were needed; saved notification rules and the enabled aggregation schedule retained their settings. See `deploy/vm42/RELEASE_20261117.md` for backup, release digest, access checks and actual source-reader outcomes.
 
 ## Commit & Pull Request Guidelines
 
@@ -135,12 +136,58 @@ Use short imperative commit subjects; no Conventional Commits scheme is establis
 - The main dashboard's `DeviceAvailabilityPanel` is available to all authenticated users. It has independent day/week/month and problem-state selectors, search, type filter, and 10-row pages. Consumption/date/meter filters must not narrow this report or change its state. Keep polling/cancellation and ignore late responses of a previous period. Unknown assessments are shown separately rather than counted as proven silence or normal operation.
 - Device scope is the entire directory with stable IDs and model/type joins, including devices that never sent a reading. The 2026-11-05 snapshot had 181 devices (153 electricity meters and 28 other devices); these are observations, not constants. Electricity, climate, and meteo use their own raw tables. Absence of electrical aggregates does not prove that another type has no readings. The report never runs refresh, changes schedules, writes aggregates, or fixes their historical scope.
 - Periods are the last completed 1/7/30 Moscow days, `[start,end)`, ending at today's Moscow midnight. The preceding 30 days form the baseline and exclude the checked period. Deduplicate by device/timestamp; one usable retransmission makes that timestamp usable. Do not count packets/windows as independent measurements or merge different devices.
-- **This report alone excludes NULL, non-finite values, and numeric 0 from usable measurements.** All-NULL/all-zero devices remain in the report as `no_data`; they are not removed from scope. Electricity uses total power first, falling back to all three valid phases of one record only when the total is unavailable; the resulting power must be finite and nonzero. Climate/meteo need any finite nonzero environmental measurement; service/battery fields alone do not qualify. Preserve valid zero in the consumption aggregates, graphs, analytics, and notification energy contracts.
+- **Availability diagnostics and the electrical completeness calendar exclude NULL, non-finite values, and numeric 0 from usable measurements.** All-NULL/all-zero devices remain in the availability report as `no_data`; they are not removed from scope. Electricity uses total power first, falling back to all three valid phases of one record only when the total is unavailable; the resulting power must be finite and nonzero. Climate/meteo need any finite nonzero environmental measurement; service/battery fields alone do not qualify. Preserve valid zero in the consumption aggregates, graphs, analytics, and notification energy contracts.
 - Automatic baseline: median of 30 daily usable-timestamp counts, including zero days, per device. A candidate needs at least 21 positive days within ±20% of that median. Match model and historical cadence (median of daily positive-timestamp-gap medians; NULL/0 packets still establish cadence), within 20% of the target cadence. At least three stable matching devices supply the median of their daily levels; otherwise use the target's own stable baseline, else no reference. Multiply the daily reference by period days. Positive count strictly below 90% is `low_data`; exactly 90% passes. Zero usable count is `no_data` even without a baseline; positive count without a reference is `unknown`. Do not infer physical health or time coverage from these relative counts, or normalize a device using its checked period.
 - `availability_views.py` exposes only validated `period=day|week|month` and `refresh=0|1` through `/api/consumption/dashboard/device-availability/` with `IsAuthenticated`. It calls private adapter `/device-availability` using the server token. Keep `apps/aggregation/AdapterView` staff-only; do not expose general adapter operations, aliases, DSNs, or SQL to ordinary users.
 - Configure a validated/current-fingerprint electricity profile via `ENERGY_AVAILABILITY_PROFILE_ID` or the active validated profile; an explicit ID does not activate the writer or schedule. IDs belong to a control namespace, so choose the VM's own profile on deployment. Climate/meteo default to `public.climate_sensor_data` / `public.meteo_sensor_data` in the source connection; server-only `ENERGY_AVAILABILITY_SOURCES` may override `table`, `connection` alias, and `source_timezone`. Directory access follows the electricity profile. See the feature deployment guide for measured fields and configuration.
 - The report has one background reader and at most three unfinished period checks (one running and up to two queued), separate from writer jobs. Read bounded daily statistics, not raw monthly rows into Python/browser. Use read-only sessions, 8-second connection timeout, up to 120 seconds/SQL and 600 seconds/report. Return pending/ready/partial/error/busy without blocking HTTP for the whole scan; UI polls about every 3 seconds. Source failures yield `unknown` for affected devices and explicit partial state, not invented zero counts.
 - Cache ready responses for 10 minutes and errors for 30 seconds; explicit refresh starts no more often than 30 seconds after completion and bypasses daily-statistic reuse. Daily cache entries are at most 10 minutes old when reused, bounded to 400 entries; expose `data_checked_from` when reused. The initial history check can take minutes. These in-memory caches disappear on restart and are not stored in `jobs.events`/`day_results` or the energy tables. New ORM/control/energy migrations are not required for this feature. Preserve factual timestamps and partial/unknown states rather than claiming a fresh complete check from an old cache.
+
+## Electrical completeness calendar
+
+- User decision 2026-11-23: before the next VM42 deployment of this feature,
+  replace the SQLite calendar cache/statistics store with the existing application
+  PostgreSQL 17 (`student`) on VM42, using separate service tables/schema.
+  Do not deploy SQLite as the VM calendar storage or create a new PostgreSQL
+  instance. Preserve application data, energy/control tables, credentials and
+  volumes; source databases remain read-only and CMDBuild PostgreSQL 10 is unrelated.
+  This is a required future deployment task, not an already completed migration.
+  Local SQLite remains in use until that stage. Update adapter storage and VM
+  configuration before shipping; the current SQLite VM Compose addition is not
+  the final approved VM storage configuration. See spec FR-08 and tasks V1–V4.
+- Approved SDD: `docs/specs/device-completeness-calendar/`. The dashboard replaces
+  the weekday energy block with `DeviceCompletenessCalendar`, independent of
+  consumption filters, and a separate Moscow year selector. It includes the current
+  electrical directory only; it does not reconstruct historical membership.
+- `adapter/completeness.py` reuses availability `stats_query`/`classify`. Each date
+  uses its own prior 30 days. Cap each known device percentage at 100, then average
+  devices equally. Verified absent/NULL/zero power contributes 0; unread sources
+  and positive counts without a reliable baseline are unknown, excluded from the
+  mean and explicitly counted in the tooltip. All unknown means NULL, never zero.
+  This nonzero rule belongs to the calendar and availability diagnostics; valid
+  zero in consumption, energy and notifications is unchanged.
+- Public authenticated GET `/api/consumption/dashboard/device-completeness/`
+  proxies private `/device-completeness`; validate only `year` and `refresh`.
+  One independent background reader, at most one waiting year, bounded day reads,
+  120-second SQL / 3600-second pass limits. It never uses writer jobs or writes
+  energy/control tables. Do not interpret missing energy rows as missing raw data.
+- `completeness_cache.py` stores disposable daily statistics in private SQLite
+  (`ENERGY_COMPLETENESS_CACHE_FILE`, dedicated `adapter-calendar-cache` volume).
+  Last three completed days expire after 10 minutes; older statistics are refreshed
+  only on explicit history refresh or after cache/context eviction. Keep at most
+  two persisted year snapshots and display old values as stale while updating.
+  refresh=1 explicitly rechecks the selected year and its prior 30 days; normal
+  retries do not force history. Source MIN/MAX may prove empty full days outside
+  the raw range; failed bounds must fall back to ordinary reads. A daemon prepares
+  the current year on startup and once after 00:30 Moscow, without writer jobs.
+  Report snapshots in memory expire after 10 minutes. Preserve actual read timestamps and unknown
+  history; cache failures must not become empty successful days. At most 1200 daily
+  entries / 64 MiB payload. No ORM/control/energy migrations; no VM deployment is
+  established by local tests. Keep old device-availability caching unchanged.
+- Run `test_completeness.py`, frontend `test:dashboard` and UX
+  `device-completeness.spec.js` with existing availability/week regressions.
+  Maintain quiet UI: cells have no numbers, short hover/focus/touch tooltips,
+  no device list or drill-down. Rebuild the tracked frontend archive after UI edits.
 
 ## Available-mode notification rules
 

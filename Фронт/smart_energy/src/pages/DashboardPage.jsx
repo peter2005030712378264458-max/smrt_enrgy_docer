@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Outlet, useOutletContext } from 'react-router'
 import {
   getDashboardFilters,
@@ -68,9 +68,11 @@ function DashboardPage() {
   const [analyticsResult, setAnalyticsResult] = useState(null)
   const [analyticsLoading, setAnalyticsLoading] = useState(false)
   const [analyticsError, setAnalyticsError] = useState('')
+  const analyticsRequest = useRef(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [canManageAggregation, setCanManageAggregation] = useState(false)
+  useEffect(() => () => analyticsRequest.current?.abort(), [])
   useEffect(() => {
     let active = true
     aggregationRequest('capabilities').then((result) => {
@@ -169,10 +171,13 @@ function DashboardPage() {
       setAnalyticsError(validationError)
       return
     }
+    analyticsRequest.current?.abort()
+    const request = new AbortController()
+    analyticsRequest.current = request
     setAnalyticsLoading(true)
     setAnalyticsError('')
     try {
-      setAnalyticsResult(await getPeriodComparison({
+      const result = await getPeriodComparison({
         period1_from: analyticsPeriod1From,
         period1_to: analyticsPeriod1To,
         period2_from: analyticsPeriod2From,
@@ -182,12 +187,46 @@ function DashboardPage() {
         data_name: selectedDataName,
         room: selectedRoom,
         consumer_class: selectedConsumerClass,
-      }))
+        include_snapshot: 1,
+      }, request.signal)
+      if (!request.signal.aborted) setAnalyticsResult(result)
     } catch (requestError) {
-      setAnalyticsError(requestError.message)
+      if (!request.signal.aborted) setAnalyticsError(requestError.message)
     } finally {
-      setAnalyticsLoading(false)
+      if (!request.signal.aborted) setAnalyticsLoading(false)
+      if (analyticsRequest.current === request) analyticsRequest.current = null
     }
+  }
+
+  function loadSavedAnalyticsSettings(parameters) {
+    analyticsRequest.current?.abort()
+    setAnalyticsLoading(false)
+    setAnalyticsResult(null)
+    setAnalyticsPeriod1From(parameters.period_1.date_from)
+    setAnalyticsPeriod1To(parameters.period_1.date_to)
+    setAnalyticsPeriod2From(parameters.period_2.date_from)
+    setAnalyticsPeriod2To(parameters.period_2.date_to)
+    setAnalyticsAlpha(parameters.alpha === 0.1 ? '0.10' : String(parameters.alpha))
+    setAnalyticsAlternative(parameters.alternative)
+
+    const savedFilters = parameters.filters ?? {}
+    const missing = []
+    function restoreFilter(field, options, label) {
+      const value = savedFilters[field]
+      if (!value || value === 'all') return 'all'
+      if (options?.some((option) => option[field] === value)) return value
+      missing.push(`${label} «${value}»`)
+      return 'all'
+    }
+
+    setSelectedDataName(restoreFilter('data_name', filters?.devices, 'счётчик'))
+    setSelectedRoom(restoreFilter('room', filters?.rooms, 'помещение'))
+    setSelectedConsumerClass(restoreFilter('consumer_class', filters?.consumer_classes, 'класс'))
+    if (savedFilters.building) missing.push(`здание «${savedFilters.building}»`)
+    if (savedFilters.floor) missing.push(`этаж «${savedFilters.floor}»`)
+    setAnalyticsError(missing.length
+      ? `Сохранённые фильтры недоступны (${missing.join(', ')}). Проверьте выбор счётчика и помещения перед новым тестом.`
+      : '')
   }
 
   const pageContext = {
@@ -195,7 +234,7 @@ function DashboardPage() {
     selectedDataName, selectedRoom, selectedConsumerClass, period, selectedDate, availableDates, powerStats, selectedDeviceLabel, queryParams,
     analyticsPeriod1From, analyticsPeriod1To, analyticsPeriod2From, analyticsPeriod2To, analyticsAlpha, analyticsAlternative, analyticsResult, analyticsLoading, analyticsError,
     resetDependentFilters, setSelectedDataName, setSelectedRoom, setSelectedConsumerClass, setPeriod, setSelectedDate,
-    setAnalyticsPeriod1From, setAnalyticsPeriod1To, setAnalyticsPeriod2From, setAnalyticsPeriod2To, setAnalyticsAlpha, setAnalyticsAlternative, handleAnalyticsCompare,
+    setAnalyticsPeriod1From, setAnalyticsPeriod1To, setAnalyticsPeriod2From, setAnalyticsPeriod2To, setAnalyticsAlpha, setAnalyticsAlternative, handleAnalyticsCompare, loadSavedAnalyticsSettings,
   }
 
   return (

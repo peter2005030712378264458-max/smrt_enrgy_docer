@@ -47,8 +47,8 @@ async function analyticsRequest(path, options = {}, retry = true) {
   return analyticsRequest(path, options, false)
 }
 
-async function getJson(path) {
-  const response = await analyticsRequest(path)
+async function getJson(path, options) {
+  const response = await analyticsRequest(path, options)
   const data = await response.json().catch(() => ({}))
 
   if (!response.ok) {
@@ -58,6 +58,35 @@ async function getJson(path) {
   return data
 }
 
-export function getPeriodComparison(params) {
-  return getJson(`/period-comparison/${buildQuery(params)}`)
+export function getPeriodComparison(params, signal) {
+  return getJson(`/period-comparison/${buildQuery(params)}`, { signal })
+}
+
+export function getCorrelationMeters(signal) {
+  return getJson('/correlation-meters/', { signal })
+}
+
+function postJson(path, payload, signal) {
+  return getJson(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  })
+}
+
+export function getCorrelationMatrix(selection, signal) {
+  return postJson('/correlation-matrix/', selection, signal)
+}
+
+export function saveTestResult(payload, signal) {
+  return postJson('/saved-results/', payload, signal)
+}
+
+export function getSavedTestResults(page, signal) {
+  return getJson(`/saved-results/${buildQuery({ page })}`, { signal })
+}
+
+export function getSavedTestResult(id, signal) {
+  return getJson(`/saved-results/${encodeURIComponent(id)}/`, { signal })
 }

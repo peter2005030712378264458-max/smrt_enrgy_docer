@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from . import dashboard_queries
 from .analytics_client import request_period_comparison
 from .dashboard_db import dashboard_connection
+from .saved_result_views import issue_save_candidate
 
 
 DATE_PARAMS = ("period1_from", "period1_to", "period2_from", "period2_to")
@@ -90,4 +91,15 @@ class PeriodComparisonView(APIView):
             "metric": "active_power_w_avg",
         }
 
-        return Response(request_period_comparison(payload))
+        result = request_period_comparison(payload)
+        if request.query_params.get("include_snapshot") == "1":
+            parameters = {
+                **payload,
+                "filters": {
+                    field: dashboard_queries._normalize_blank(request.query_params.get(field))
+                    for field in ("data_name", "room", "consumer_class", "building", "floor")
+                },
+            }
+            candidate = issue_save_candidate(request.user, parameters, result)
+            return Response({**result, "save_candidate": candidate}, headers={"Cache-Control": "private, no-store"})
+        return Response(result)

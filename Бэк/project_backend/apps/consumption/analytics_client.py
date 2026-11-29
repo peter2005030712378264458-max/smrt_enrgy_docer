@@ -24,6 +24,8 @@ def _extract_error_detail(response: httpx.Response) -> str:
     except ValueError:
         return "Ошибка аналитического сервиса"
 
+    if not isinstance(data, dict):
+        return "Ошибка аналитического сервиса"
     detail = data.get("detail")
     if isinstance(detail, str):
         return detail
@@ -35,8 +37,8 @@ def _extract_error_detail(response: httpx.Response) -> str:
     return data.get("error") or "Ошибка аналитического сервиса"
 
 
-def request_period_comparison(payload: dict) -> dict:
-    endpoint = f"{settings.ANALYTICS_SERVICE_URL.rstrip('/')}/internal/analytics/period-comparison"
+def _request_analytics(operation: str, payload: dict) -> dict:
+    endpoint = f"{settings.ANALYTICS_SERVICE_URL.rstrip('/')}/internal/analytics/{operation}"
     headers = {}
     if settings.ANALYTICS_SERVICE_TOKEN:
         headers["X-Internal-Token"] = settings.ANALYTICS_SERVICE_TOKEN
@@ -57,6 +59,17 @@ def request_period_comparison(payload: dict) -> dict:
         raise AnalyticsServiceUnavailable(_extract_error_detail(response))
 
     try:
-        return response.json()
+        data = response.json()
     except ValueError as exc:
         raise AnalyticsServiceBadGateway("Аналитический сервис вернул не JSON") from exc
+    if not isinstance(data, dict):
+        raise AnalyticsServiceBadGateway()
+    return data
+
+
+def request_period_comparison(payload: dict) -> dict:
+    return _request_analytics("period-comparison", payload)
+
+
+def request_correlation_matrix(payload: dict) -> dict:
+    return _request_analytics("correlation-matrix", payload)

@@ -10,6 +10,8 @@ services:
       - "host.docker.internal:host-gateway"
     expose:
       - "8002"
+    volumes:
+      - adapter-calendar-cache:/home/adapter/calendar-cache
     restart: unless-stopped
     stop_grace_period: 150s
   backend:
@@ -20,3 +22,6 @@ services:
   analytical:
     environment:
       ENERGY_USE_STORED_ENERGY: ${ENERGY_USE_STORED_ENERGY:-0}
+
+volumes:
+  adapter-calendar-cache:

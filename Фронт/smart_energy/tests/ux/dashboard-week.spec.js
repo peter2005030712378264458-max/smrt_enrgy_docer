@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { completenessFixture } from './completenessFixture.js'
 
 test.use({ timezoneId: 'America/Los_Angeles' })
 
@@ -22,6 +23,7 @@ for (const scenario of [
     else if (path.includes('/auth/me')) data = { id: 1, email: 'test@example.invalid', is_staff: true }
     else if (path.includes('/capabilities')) data = { can_manage: false }
     else if (path.endsWith('/device-availability/')) data = { state: 'ready', rows: [], summary: { total: 0, no_data: 0, low_data: 0, unknown: 0, ok: 0 } }
+    else if (path.endsWith('/device-completeness/')) data = completenessFixture()
     else if (path.endsWith('/filters/')) data = { date_range: { date_from: points[0].timestamp, date_to: points.at(-1).timestamp }, devices: [] }
     else if (path.endsWith('/timeseries/')) data = { points, granularity: 'day' }
     else if (path.endsWith('/summary/')) data = { devices_count: 49, points: 100, total_energy_kwh: null, available_energy_kwh: scenario.known.length ? scenario.known.filter(index => index !== 6).length : null }

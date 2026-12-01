@@ -51,6 +51,11 @@ export default function CorrelationMatrixPanel({ defaultMonth }) {
     setMeterIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
   }
 
+  function clearMeters() {
+    changeSelection()
+    setMeterIds([])
+  }
+
   async function calculate(event) {
     event.preventDefault()
     if (!month || meterIds.length < 2 || meterIds.length > METER_LIMIT) return
@@ -101,6 +106,9 @@ export default function CorrelationMatrixPanel({ defaultMonth }) {
               <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
             </label>
             <span className="analytics-meta" role="status">Выбрано {meterIds.length} из {METER_LIMIT}. Минимум 2</span>
+            <button type="button" className="energy-ghost-button" disabled={!meterIds.length} onClick={clearMeters}>
+              Снять выбор
+            </button>
           </div>
           {catalogError ? <p className="energy-alert" role="alert">{catalogError}</p> : null}
           {!catalog && !catalogError ? <p role="status">Загружаем электросчётчики…</p> : null}

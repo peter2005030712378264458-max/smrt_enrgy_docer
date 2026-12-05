@@ -107,6 +107,7 @@ Name tests `test_*`; analytics files use `test_*.py`. Cover validation, authenti
 - On 2026-11-06 VM42 was updated to algorithm 3/control schema 2 with its database container, volumes and private configuration preserved. A fresh validated VM profile completed actual daily and repeat scheduled jobs for 2026-11-05 (4344 hourly/181 daily rows); automatic scheduling remains enabled. See `deploy/vm42/RELEASE_20261106.md` for profile/job IDs, backup, build-only host-network overlay and checks. The PC's VM SSH access currently uses `https://localhost:8444/`, separate from workstation HTTPS on 8443. Historical gaps outside that refreshed day were not repaired.
 - During that deployment the existing VM42 → VM50 source SSH tunnel intermittently lost connectivity and automatically reconnected; availability scans returned partial/unknown. A healthy container is only a point-in-time observation. Scheduled OperationalError failures retry up to five attempts at five-minute intervals, with old data/progress retained; this path has an isolated worker integration test. Do not claim external network reliability or a completed availability scan from writer success alone; consult the release record for the measured outcome.
 - On 2026-11-17 VM42 received branch `feature/notification-data-quality` (base commit `e0ab3d6e928b425a73015b23eb4a9de98df84516`). All five application containers were replaced; PostgreSQL/source-tunnel containers, signing key, private configuration and access rules were preserved. Row counts and full-row digests matched for all 21 application/control tables before background processing resumed (81059 hourly/3459 daily rows). No new migrations or history refresh were needed; saved notification rules and the enabled aggregation schedule retained their settings. See `deploy/vm42/RELEASE_20261117.md` for backup, release digest, access checks and actual source-reader outcomes.
+- On 2026-12-01 VM42 received base commit `c0c55a0e92a7c1e49b42ace567d981f10faaa739` with the PostgreSQL calendar cache. All five application containers were replaced. Checksums matched for 22 application/control tables (141875 hourly rows, 5993 daily rows, one saved Z-test). Existing DB, source tunnel, signing key, HTTPS and schedule were preserved. See `deploy/vm42/RELEASE_20261201.md` for the backup, actual validation and first calendar pass.
 
 ## Commit & Pull Request Guidelines
 
@@ -145,16 +146,14 @@ Use short imperative commit subjects; no Conventional Commits scheme is establis
 
 ## Electrical completeness calendar
 
-- User decision 2026-11-23: before the next VM42 deployment of this feature,
-  replace the SQLite calendar cache/statistics store with the existing application
-  PostgreSQL 17 (`student`) on VM42, using separate service tables/schema.
-  Do not deploy SQLite as the VM calendar storage or create a new PostgreSQL
-  instance. Preserve application data, energy/control tables, credentials and
-  volumes; source databases remain read-only and CMDBuild PostgreSQL 10 is unrelated.
-  This is a required future deployment task, not an already completed migration.
-  Local SQLite remains in use until that stage. Update adapter storage and VM
-  configuration before shipping; the current SQLite VM Compose addition is not
-  the final approved VM storage configuration. See spec FR-08 and tasks V1–V4.
+- VM42 selects `ENERGY_COMPLETENESS_CACHE_BACKEND=postgres` and stores calendar
+  statistics and year snapshots in schema `adapter_calendar_cache` in its existing
+  PostgreSQL 17 database `student`. Run `python -m adapter init-completeness-cache`
+  explicitly before starting the reader. On VM42 `start.sh` runs preparation
+  commands through the `adapter-maintenance` Compose service; it avoids Compose v1
+  host-link conflicts on the runtime service. Preserve application data, energy/control
+  tables, credentials and volumes. SQLite remains the workstation default.
+  Reuse daily statistics only with the same verified source/profile context.
 - Approved SDD: `docs/specs/device-completeness-calendar/`. The dashboard replaces
   the weekday energy block with `DeviceCompletenessCalendar`, independent of
   consumption filters, and a separate Moscow year selector. It includes the current
@@ -171,8 +170,8 @@ Use short imperative commit subjects; no Conventional Commits scheme is establis
   One independent background reader, at most one waiting year, bounded day reads,
   120-second SQL / 3600-second pass limits. It never uses writer jobs or writes
   energy/control tables. Do not interpret missing energy rows as missing raw data.
-- `completeness_cache.py` stores disposable daily statistics in private SQLite
-  (`ENERGY_COMPLETENESS_CACHE_FILE`, dedicated `adapter-calendar-cache` volume).
+- `completeness_cache.py` selects private SQLite (`ENERGY_COMPLETENESS_CACHE_FILE`,
+  dedicated `adapter-calendar-cache` volume) or `completeness_postgres.py` on VM42.
   Last three completed days expire after 10 minutes; older statistics are refreshed
   only on explicit history refresh or after cache/context eviction. Keep at most
   two persisted year snapshots and display old values as stale while updating.

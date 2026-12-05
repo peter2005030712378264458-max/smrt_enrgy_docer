@@ -23,8 +23,10 @@ fi
 # Stop the previous writer before the explicit, additive aggregate upgrade.
 # The database volume and existing readings remain in place.
 compose stop adapter notifications
-compose run --rm --no-deps adapter upgrade-aggregates
-compose run --rm --no-deps adapter upgrade-control
+# Keep one-off commands separate from the host-networked service dependencies.
+compose run --rm --no-deps adapter-maintenance upgrade-aggregates
+compose run --rm --no-deps adapter-maintenance upgrade-control
+compose run --rm --no-deps adapter-maintenance init-completeness-cache
 if [ "$legacy_compose" = 1 ]; then
   # Compose v1 cannot merge ContainerConfig from newer Docker images.
   # Recreate only application containers; keep named volumes and DB/tunnel.

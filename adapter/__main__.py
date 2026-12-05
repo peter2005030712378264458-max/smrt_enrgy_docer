@@ -15,7 +15,7 @@ from .runner import RefreshError, refresh
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in ('serve', 'init-control', 'upgrade-control', 'upgrade-aggregates'):
+    if argv and argv[0] in ('serve', 'init-control', 'upgrade-control', 'upgrade-aggregates', 'init-completeness-cache'):
         try:
             if len(argv) != 1:
                 raise ValueError('Эта команда не принимает дополнительных аргументов')
@@ -29,6 +29,13 @@ def main(argv=None):
                 target = os.environ['ENERGY_AGG_TARGET_DSN']
                 added = upgrade_aggregates(Settings('', target))
                 print(f'Счётчики измерений в агрегатах: добавлено {len(added)} столбцов. Старые значения не пересчитаны; источник не изменялся.')
+            elif argv[0] == 'init-completeness-cache':
+                from .completeness_postgres import PostgresDailyCache
+                if os.environ.get('ENERGY_COMPLETENESS_CACHE_BACKEND') != 'postgres':
+                    raise ValueError('Команда предназначена для PostgreSQL-кэша календаря')
+                dsn = os.environ.get('ENERGY_ADAPTER_CONTROL_DSN') or os.environ['ENERGY_AGG_TARGET_DSN']
+                PostgresDailyCache(dsn).install()
+                print('Служебные таблицы PostgreSQL для календаря полноты готовы')
             else:
                 from .service import serve
                 serve()
@@ -37,10 +44,10 @@ def main(argv=None):
             print(f'Обновление остановлено: {exc}', file=sys.stderr)
             return 1
         except (ValueError, KeyError, OSError, psycopg.Error):
-            print('Не удалось запустить адаптер: проверьте переменные окружения, доступ к БД и init-control', file=sys.stderr)
+            print(f'Не удалось выполнить {argv[0]}: проверьте переменные окружения и доступ к БД', file=sys.stderr)
             return 1
     parser = argparse.ArgumentParser(description="Refresh existing hourly/daily energy tables. Default: read-only dry-run.",
-                                     epilog='Service commands: init-control; upgrade-control; upgrade-aggregates; serve')
+                                     epilog='Service commands: init-control; upgrade-control; upgrade-aggregates; init-completeness-cache; serve')
     parser.add_argument("--from", dest="start", type=date.fromisoformat, help="First local date, inclusive")
     parser.add_argument("--to", dest="end", type=date.fromisoformat, help="Boundary date, exclusive; unfinished days are always excluded")
     parser.add_argument("--apply", action="store_true", help="Replace aggregate rows in the selected period; never writes to source")

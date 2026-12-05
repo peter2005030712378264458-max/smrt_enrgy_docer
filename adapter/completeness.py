@@ -226,12 +226,12 @@ def source_bounds(conn, settings):
 
 def read_year(controller, year, publish, now=None, cache=None, budget=3600,
               stop_requested=lambda: False, force_history=False, resolved=None):
-    from .completeness_cache import DailyCache
+    from .completeness_cache import cache_from_store
     started = clock.monotonic()
     settings, devices, query, context, directory_checked_at = read_context(controller, resolved)
     calendar = Calendar(year, devices, now)
     needed = dates(calendar.start - timedelta(days=30), calendar.completed_end) if devices else []
-    cache = cache or DailyCache()
+    cache = cache or cache_from_store(controller.store)
     progress = dict(checked_days=0, total_days=len(needed), reused_days=0, queried_days=0, range_verified_days=0)
 
     def report(pending):
@@ -241,8 +241,9 @@ def read_year(controller, year, publish, now=None, cache=None, budget=3600,
         return result
 
     missing = []
+    saved_days = cache.get_days(context, needed)
     for day in needed:
-        item = cache.get(context, day, calendar.today, allow_stale=True)
+        item = saved_days.get(day)
         if item is None:
             missing.append(day)
         else:
@@ -338,7 +339,7 @@ def read_year(controller, year, publish, now=None, cache=None, budget=3600,
 
 
 class CalendarReader:
-    """HTTP only checks snapshots; SQL and SQLite run exclusively in the worker."""
+    """HTTP only checks in-memory snapshots; storage and source SQL run in the worker."""
     def __init__(self, reader=read_year):
         self.reader = reader
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='completeness')
@@ -406,8 +407,8 @@ class CalendarReader:
                     try:
                         options = {'now': now}
                         if self.reader is read_year:
-                            from .completeness_cache import DailyCache
-                            cache = DailyCache()
+                            from .completeness_cache import cache_from_store
+                            cache = cache_from_store(controller.store)
                             resolved = resolve_profile(controller)
                             saved = cache.snapshot(resolved[2],year)
                             if saved:

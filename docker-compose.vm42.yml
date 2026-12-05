@@ -115,8 +115,7 @@ services:
     environment:
       ENERGY_ADAPTER_HOST: '127.0.0.1'
       ENERGY_ADAPTER_PORT: '18002'
-    volumes:
-      - adapter-calendar-cache:/home/adapter/calendar-cache
+      ENERGY_COMPLETENESS_CACHE_BACKEND: 'postgres'
     healthcheck:
       test:
         - CMD
@@ -156,6 +155,15 @@ services:
       - backend
     restart: unless-stopped
 
+  adapter-maintenance:
+    <<: *app
+    image: smart-energy-vm42-adapter
+    profiles: [tools]
+    environment:
+      ENERGY_COMPLETENESS_CACHE_BACKEND: 'postgres'
+    command: ['--help']
+    restart: 'no'
+
   migrate:
     image: postgres:17-alpine
     network_mode: host
@@ -184,4 +192,3 @@ secrets:
 volumes:
   vm42-postgres:
   vm42-django-secret:
-  adapter-calendar-cache:

@@ -323,6 +323,55 @@ class SQLTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
 
+    def postgres_cache(self, **options):
+        import psycopg
+        from adapter.completeness_postgres import PostgresDailyCache
+
+        def drop():
+            with psycopg.connect(self.dsn) as conn:
+                conn.execute('DROP SCHEMA IF EXISTS adapter_calendar_cache CASCADE')
+
+        drop()
+        self.addCleanup(drop)
+        cache = PostgresDailyCache(self.dsn, **options)
+        cache.install()
+        cache.install()
+        return cache
+
+    def test_postgres_cache_reuses_year_without_source_queries_after_reopen(self):
+        from adapter.completeness_postgres import PostgresDailyCache
+
+        cache = self.postgres_cache()
+        with patch.dict(os.environ, self.environment):
+            first = read_year(self.controller, 2026, lambda _: None, now=NOW, cache=cache)
+            reopened = PostgresDailyCache(self.dsn)
+            second = read_year(self.controller, 2026, lambda _: None, now=NOW, cache=reopened)
+        self.assertEqual(second['progress']['queried_days'], 0)
+        self.assertEqual(second['progress']['reused_days'], first['progress']['total_days'])
+        self.assertEqual(first['days'], second['days'])
+
+        cache.save_snapshot('profile', 2026, first)
+        self.assertEqual(reopened.snapshot('profile', 2026), first)
+        self.assertIsNone(reopened.snapshot('different-profile', 2026))
+
+    def test_postgres_cache_keeps_newer_rows_and_protects_active_days_at_limit(self):
+        cache = self.postgres_cache(max_entries=2)
+        yesterday = DAY - timedelta(days=1)
+        tomorrow = DAY + timedelta(days=1)
+        cache.put('old', yesterday, [], NOW - timedelta(seconds=1))
+        rows = [dict(sensor_name='Meter A', valid=2, records=3, last_valid=NOW)]
+        cache.put('current', DAY, rows, NOW)
+        cache.put('current', DAY, [], NOW - timedelta(minutes=1))
+        cache.protect('current', [DAY, tomorrow])
+        cache.put('current', tomorrow, [], NOW)
+        self.assertEqual(cache.get_days('old', [yesterday]), {})
+        self.assertEqual(cache.get_days('current', [DAY, tomorrow]), {DAY: (rows, NOW), tomorrow: ([], NOW)})
+
+        blocked = tomorrow + timedelta(days=1)
+        with self.assertRaises(ValueError):
+            cache.put('current', blocked, [], NOW)
+        self.assertEqual(cache.get_days('current', [blocked]), {})
+
     def test_electrical_only_dedup_phases_zeros_and_resume_from_disk(self):
         with patch.dict(os.environ, self.environment):
             cache = DailyCache(Path(self.temp.name) / 'stats.sqlite3')

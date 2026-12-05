@@ -106,8 +106,9 @@ tar -xzf deploy/vm42/updates/next-release/smart-energy-available-data.tar.gz -C 
 
 ```sh
 compose build adapter backend analytical frontend
-compose run --rm --no-deps adapter upgrade-aggregates
-compose run --rm --no-deps adapter upgrade-control
+compose run --rm --no-deps adapter-maintenance upgrade-aggregates
+compose run --rm --no-deps adapter-maintenance upgrade-control
+compose run --rm --no-deps adapter-maintenance init-completeness-cache
 ```
 
 Upgrades явные, идемпотентные, используют только назначение/control.
@@ -126,8 +127,8 @@ compose ps
 ```
 
 Backend применяет ORM-миграции согласно VM Compose, не создаёт витрины.
-Повторные старты — обновлённый `sh deploy/vm42/start.sh`, выполняющий оба
-явных upgrade до worker. Нельзя использовать старый startup script.
+Для повторного старта используйте `sh deploy/vm42/start.sh`. Он обновляет
+служебные схемы и подготавливает хранилище календаря до запуска адаптера.
 
 ## Проверка и активация
 

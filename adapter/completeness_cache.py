@@ -1,5 +1,5 @@
 """Disposable private daily statistics; never stores raw readings or credentials."""
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from contextlib import contextmanager
 import json
 import os
@@ -9,8 +9,34 @@ import sqlite3
 from .availability import ZONE
 
 
+MAX_DAYS = 1200
+MAX_DAILY_BYTES = 64 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = 256 * 1024
+
+
+def encode_payload(value):
+    return json.dumps(value, default=lambda item: item.isoformat(), ensure_ascii=False, separators=(',', ':'))
+
+
+def decode_daily(rows):
+    for record in rows:
+        if record.get('last_valid'):
+            record['last_valid'] = datetime.fromisoformat(record['last_valid'])
+    return rows
+
+
+def cache_from_store(store):
+    backend = os.environ.get('ENERGY_COMPLETENESS_CACHE_BACKEND', 'sqlite')
+    if backend == 'sqlite':
+        return DailyCache()
+    if backend == 'postgres':
+        from .completeness_postgres import PostgresDailyCache
+        return PostgresDailyCache(store.dsn)
+    raise ValueError('Некорректное хранилище календаря полноты')
+
+
 class DailyCache:
-    def __init__(self, path=None, max_entries=1200, max_bytes=64 * 1024 * 1024):
+    def __init__(self, path=None, max_entries=MAX_DAYS, max_bytes=MAX_DAILY_BYTES):
         self.path = Path(path or os.environ.get('ENERGY_COMPLETENESS_CACHE_FILE',
                                                'adapter/state/completeness-cache.sqlite3'))
         self.max_entries, self.max_bytes = max_entries, max_bytes
@@ -56,11 +82,17 @@ class DailyCache:
         checked = datetime.fromisoformat(row[1])
         if not allow_stale and not self.fresh(day, today, checked, now):
             return None
-        rows = json.loads(row[0])
-        for record in rows:
-            if record.get('last_valid'):
-                record['last_valid'] = datetime.fromisoformat(record['last_valid'])
-        return rows, checked
+        return decode_daily(json.loads(row[0])), checked
+
+    def get_days(self, context, days):
+        if not days:
+            return {}
+        placeholders = ','.join('?' for _ in days)
+        with self.connect() as conn:
+            rows = conn.execute(f'SELECT day,payload,checked FROM daily WHERE context=? AND day IN ({placeholders})',
+                                (context, *(day.isoformat() for day in days))).fetchall()
+        return {date.fromisoformat(day): (decode_daily(json.loads(payload)), datetime.fromisoformat(checked))
+                for day, payload, checked in rows}
 
     def snapshot(self, profile, year):
         with self.connect() as conn:
@@ -69,7 +101,7 @@ class DailyCache:
 
     def save_snapshot(self, profile, year, report):
         payload = json.dumps(report, ensure_ascii=False, separators=(',', ':'))
-        if len(payload.encode()) > 256 * 1024:
+        if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
             raise ValueError('Сводка превышает лимит кэша')
         with self.connect() as conn:
             conn.execute('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?)',
@@ -77,7 +109,7 @@ class DailyCache:
             conn.execute('DELETE FROM snapshots WHERE rowid NOT IN (SELECT rowid FROM snapshots ORDER BY saved DESC LIMIT 2)')
 
     def put(self, context, day, rows, checked_at):
-        payload = json.dumps(rows, default=lambda v: v.isoformat(), ensure_ascii=False, separators=(',', ':'))
+        payload = encode_payload(rows)
         size = len(payload.encode())
         if size > self.max_bytes:
             raise ValueError('Суточная статистика превышает лимит кэша')

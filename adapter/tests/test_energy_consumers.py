@@ -194,16 +194,18 @@ def check_seven_daily_positions(q, fixture):
         assert all(p['value'] is None and p['energy_kwh'] is None for p in points)
 
 
-def check_missing_hourly_row(q, fixture, settings):
-    """Check both consumers against one contract on disposable hourly aggregates."""
-    from app.schemas.period_comparison import PeriodComparisonRequest, PeriodInput
-    from app.services.period_comparison import compare_periods
+def check_missing_hourly_row(q, fixture, analytics_settings=None):
+    """Check the dashboard and optionally analytics on the same disposable fixture."""
     from django.test import override_settings
 
-    day = date(2026, 10, 15)
-    next_day = day + timedelta(days=1)
-    period = PeriodInput(date_from=day, date_to=day)
-    comparison_period = PeriodInput(date_from=next_day, date_to=next_day)
+    if analytics_settings is not None:
+        from app.schemas.period_comparison import PeriodComparisonRequest, PeriodInput
+        from app.services.period_comparison import compare_periods
+
+        day = date(2026, 10, 15)
+        next_day = day + timedelta(days=1)
+        period = PeriodInput(date_from=day, date_to=day)
+        comparison_period = PeriodInput(date_from=next_day, date_to=next_day)
     request = SimpleNamespace(query_params={
         'from': '2026-10-15T00:00:00+03:00', 'to': '2026-10-15T23:59:59+03:00',
         'granularity': 'hour',
@@ -225,6 +227,9 @@ def check_missing_hourly_row(q, fixture, settings):
         ('complete', None, both, (48, 48, 24), (2, 2, 2, 2)),
         ('missing B at 23:00', f'DELETE FROM {table} WHERE {last_b}', both, (None, 47, 23), (None, 1, 1, 2)),
         ('missing B, filtered to A', f'DELETE FROM {table} WHERE {last_b}', ['Meter A'], (24, 24, 24), (1, 1, 1, 1)),
+        ('missing B at peak hour', f'DELETE FROM {table} WHERE {last_b}; '
+         f'UPDATE {table} SET active_power_w_avg = 10000, energy_kwh = 10, available_energy_kwh = 10 '
+         f'WHERE {last_hour}', both, (None, 56, 23), (None, 10, 1, 2)),
         ('explicit NULL', f'UPDATE {table} SET active_power_w_avg = NULL, active_power_w_avg_count = 0, '
          f'energy_kwh = NULL, available_energy_kwh = NULL WHERE {last_b}', both, (None, 47, 23), (None, 1, 1, 2)),
         ('measured zero', f'UPDATE {table} SET active_power_w_avg = 0, energy_kwh = 0, '
@@ -256,38 +261,55 @@ def check_missing_hourly_row(q, fixture, settings):
                 connection.execute(change)
 
         request.query_params['data_name'] = ','.join(meters)
-        comparison = PeriodComparisonRequest(
-            period_1=period, period_2=comparison_period, data_names=meters,
-        )
+        if analytics_settings is not None:
+            comparison = PeriodComparisonRequest(
+                period_1=period, period_2=comparison_period, data_names=meters,
+            )
         for stored in (False, True):
             with override_settings(ENERGY_USE_STORED_ENERGY=stored):
                 summary = q.get_summary(request)
                 points = q.get_timeseries(request)['points']
-            analytics_settings = settings.model_copy(update={'use_stored_energy': stored})
-            stats, next_stats = compare_periods(comparison, analytics_settings).periods
+                if label == 'missing B at 23:00':
+                    check_missing_row_device_detail(q, request)
             last_point = points[-1] if points else {}
             last_full, last_available, last_available_meters, scope = final_hour
+            # Every stored row in this fixture has one source point.
+            latest_point = next((point for point in reversed(points) if point['points']), {})
+            strict_power = [p['value'] for p in points if p['value'] is not None]
+            avg_power = sum(strict_power) / len(strict_power) if strict_power else None
+            summary_avg = summary['avg_power_kw']
             chart_energy = [p['energy_kwh'] for p in points if p['energy_kwh'] is not None]
             chart_total = sum(chart_energy) if len(chart_energy) == 24 else None
             chart_available = sum(p['available_energy_kwh'] for p in points if p['available_energy_kwh'] is not None)
             checks = (
                 ('Django summary full energy', full, summary['total_energy_kwh']),
                 ('Django summary available energy', available, summary['available_energy_kwh']),
+                ('Django summary meter scope', scope, summary['devices_count']),
+                ('Django summary current power', latest_point.get('value'), summary['current_power_kw']),
+                ('Django summary current timestamp', latest_point.get('timestamp'), summary['timestamp_iso']),
+                ('Django summary average power', round(avg_power, 12) if avg_power is not None else None,
+                 round(summary_avg, 12) if summary_avg is not None else None),
+                ('Django summary peak power', max(strict_power, default=None), summary['max_power_kw']),
                 ('Django chart Moscow hours', expected_timestamps, [p['timestamp'] for p in points]),
                 ('Django chart full energy', full, chart_total),
                 ('Django chart available energy', available, chart_available),
-                ('Django chart strict hours', hours, sum(p['value'] is not None for p in points)),
+                ('Django chart strict hours', hours, len(strict_power)),
                 ('Django chart final hour full energy', last_full, last_point.get('energy_kwh')),
                 ('Django chart final hour available energy', last_available, last_point.get('available_energy_kwh')),
                 ('Django chart final hour strict power', last_full, last_point.get('value')),
                 ('Django chart final hour available power', last_available, last_point.get('available_value')),
                 ('Django chart final hour available meters', last_available_meters, last_point.get('available_meters')),
                 ('Django chart final hour meter scope', scope, last_point.get('total_meters')),
-                ('FastAPI period 1 full energy', full, stats.total_energy_kwh),
-                ('FastAPI period 1 strict hours', hours, stats.observations),
-                ('FastAPI period 2 full energy', 49 if meters == both else 24, next_stats.total_energy_kwh),
-                ('FastAPI period 2 strict hours', 24, next_stats.observations),
             )
+            if analytics_settings is not None:
+                configured = analytics_settings.model_copy(update={'use_stored_energy': stored})
+                stats, next_stats = compare_periods(comparison, configured).periods
+                checks += (
+                    ('FastAPI period 1 full energy', full, stats.total_energy_kwh),
+                    ('FastAPI period 1 strict hours', hours, stats.observations),
+                    ('FastAPI period 2 full energy', 49 if meters == both else 24, next_stats.total_energy_kwh),
+                    ('FastAPI period 2 strict hours', 24, next_stats.observations),
+                )
             for metric, expected, actual in checks:
                 if actual != expected:
                     differences.append(f'{label} (stored={int(stored)}): {metric}: expected {expected}, got {actual}')
@@ -297,14 +319,35 @@ def check_missing_hourly_row(q, fixture, settings):
     print('Missing hourly row contract passed in both energy modes.')
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--check-missing-row-contract', action='store_true')
-    args = parser.parse_args()
-    from adapter.tests.test_adapter import IntegrationTests
-    IntegrationTests.setUpClass()
-    fixture = IntegrationTests()
-    fixture.setUp()
+def check_missing_row_device_detail(q, request):
+    from rest_framework.test import APIRequestFactory, force_authenticate
+    from apps.consumption.dashboard_views import DashboardDeviceDetailView
+
+    metadata = """WITH devices(data_name) AS (VALUES ('Meter A'), ('Meter B')),
+        links AS (
+            SELECT NULL::text AS data_name, NULL::text AS room, NULL::text AS floor, NULL::text AS building,
+                NULL::text AS phase1_color, NULL::text AS phase2_color, NULL::text AS phase3_color
+            WHERE FALSE
+        ),
+        breakers AS (SELECT *, NULL::text AS breaker FROM links),
+        consumers AS (SELECT *, NULL::text AS power_consumer, NULL::text AS consumer_class FROM links)"""
+    view = DashboardDeviceDetailView.as_view()
+    factory = APIRequestFactory()
+    with patch.object(q, '_with_metadata', return_value=metadata):
+        for meter, full, available in (('Meter A', 24, 24), ('Meter B', None, 23)):
+            detail_request = factory.get('/', request.query_params)
+            force_authenticate(detail_request, user=SimpleNamespace(is_authenticated=True))
+            response = view(detail_request, data_name=meter)
+            assert response.status_code == 200, response.data
+            detail = response.data
+            assert detail['device']['data_name'] == meter, detail
+            summary = detail['summary']
+            assert summary['devices_count'] == 1, summary
+            assert summary['total_energy_kwh'] == full, summary
+            assert summary['available_energy_kwh'] == available, summary
+
+
+def configure_django():
     os.environ.update({
         'POSTGRES_HOST': 'db', 'POSTGRES_PORT': '5432', 'POSTGRES_USER': 'postgres',
         'POSTGRES_PASSWORD': 'adapter-test-only', 'DJANGO_POSTGRES_DB': 'test_adapter_target',
@@ -314,7 +357,22 @@ def main():
     sys.path.insert(0, '/app/backend')
     import django
     django.setup()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check-missing-row-contract', nargs='?', const='both', choices=('django', 'both'))
+    args = parser.parse_args()
+    from adapter.tests.test_adapter import IntegrationTests
+    IntegrationTests.setUpClass()
+    fixture = IntegrationTests()
+    fixture.setUp()
+    configure_django()
     from apps.consumption import dashboard_queries as q
+    if args.check_missing_row_contract == 'django':
+        check_missing_hourly_row(q, fixture)
+        return
+
     sys.path.insert(0, '/app/analytics')
     from app.core.config import Settings
     from app.schemas.period_comparison import PeriodInput
@@ -356,6 +414,7 @@ def main():
     assert load_days(date(2026,10,16), date(2026,10,17))[date(2026,10,16)]['Meter A'] is None
     check_available_energy(q, fixture)
     check_seven_daily_positions(q, fixture)
+    check_missing_hourly_row(q, fixture)
     print('Consumer SQL checks passed: numeric weights, both energy modes, available data, seven Moscow dates and isolated zero.')
 
 

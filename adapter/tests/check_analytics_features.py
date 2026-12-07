@@ -141,7 +141,7 @@ def check_matrix(client):
         print(f'Correlation {month}: selected {metric}, 4 shared hours including measured zero')
 
 
-def check_saved_results(owner_email, other_email):
+def check_saved_results(dsn, owner_email, other_email):
     client = login(owner_email)
     check_matrix(client)
     comparison = {
@@ -163,12 +163,32 @@ def check_saved_results(owner_email, other_email):
     assert saved.status_code == 201, saved.content
     entry = saved.json()
     detail = f'{API}/saved-results/{entry["id"]}/'
+
+    # Change the aggregates after saving so reopening can detect a recalculation.
+    with psycopg.connect(dsn) as connection:
+        connection.execute("""
+            DELETE FROM student_schema.electricity_sensor_readings_hourly
+            WHERE sensor_name = 'Meter 1' AND bucket_start = TIMESTAMPTZ '2026-10-01 05:00+03';
+            DELETE FROM student_schema.electricity_sensor_readings_hourly
+            WHERE sensor_name = 'Meter 2'
+              AND bucket_start >= TIMESTAMPTZ '2026-10-01 01:00+03'
+              AND bucket_start < TIMESTAMPTZ '2026-10-02 00:00+03'
+        """)
+    fresh = client.get(f'{API}/period-comparison/', comparison)
+    assert fresh.status_code == 200, fresh.content
+    fresh_periods = fresh.json()['periods']
+    assert [period['observations'] for period in fresh_periods] == [23, 24], fresh_periods
+    assert [period['total_energy_kwh'] for period in fresh_periods] == [None, 852], fresh_periods
+    insufficient = client.get(f'{API}/period-comparison/', {**comparison, 'data_name': 'Meter 1,Meter 2'})
+    assert insufficient.status_code == 400, insufficient.content
+    assert 'минимум 2 часовых наблюдения' in insufficient.json()['detail'], insufficient.content
+
     assert login(other_email).get(detail).status_code == 404
     assert client.post('/api/auth/logout/').status_code in (200, 204)
     reopened = login(owner_email).get(detail)
     assert reopened.status_code == 200 and reopened.json() == entry
     assert entry['result'] == statistics and entry['parameters'] == candidate['parameters']
-    print('Saved Z-test: existing account, new login, stored statistics and filters, denied to another user')
+    print('Z-test: insufficient complete hours rejected, saved statistics preserved after aggregate changes')
 
 
 def run(dsn, database):
@@ -209,7 +229,7 @@ def run(dsn, database):
         ], cwd='/app/analytics')
         try:
             wait_for_analytics(server)
-            check_saved_results(owner_email, other_email)
+            check_saved_results(dsn, owner_email, other_email)
         finally:
             server.terminate()
             server.wait(timeout=8)

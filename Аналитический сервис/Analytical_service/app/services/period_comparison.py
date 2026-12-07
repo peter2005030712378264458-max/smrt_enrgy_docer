@@ -121,6 +121,8 @@ def fetch_period_stats(
         data_filter = "AND a.sensor_name::text = ANY(%(data_names)s)"
         params["data_names"] = data_names
 
+    # The hourly primary key guarantees one row per meter and bucket.
+    complete_scope = "COUNT(*) = (SELECT total_meters FROM meter_scope)"
     complete_power_sql = ('CASE WHEN COUNT(*)=COUNT(a.active_power_w_avg) AND COUNT(*)=COUNT(a.active_power_w_avg_count) '
                           'THEN SUM(a.active_power_w_avg) / 1000.0 ELSE NULL END')
     energy_sql = ('CASE WHEN COUNT(*)=COUNT(a.energy_kwh) '
@@ -130,16 +132,24 @@ def fetch_period_stats(
                   f'CASE WHEN COUNT(*)=COUNT(a.energy_kwh) THEN {complete_power_sql} END')
 
     sql = f"""
-        WITH hourly AS (
+        WITH filtered AS (
             SELECT
-                a.bucket_start,
-                {complete_power_sql} AS hourly_total_kw,
-                {energy_sql} AS hourly_energy_kwh,
-                SUM(a.points_count) AS source_points
+                a.bucket_start, a.sensor_name, a.points_count,
+                a.active_power_w_avg, a.active_power_w_avg_count, a.energy_kwh
             FROM {settings.hourly_table} a
             WHERE a.bucket_start >= %(from_ts)s::timestamptz
               AND a.bucket_start < %(to_ts_exclusive)s::timestamptz
               {data_filter}
+        ), meter_scope AS (
+            SELECT COUNT(DISTINCT sensor_name) AS total_meters
+            FROM filtered
+        ), hourly AS (
+            SELECT
+                a.bucket_start,
+                CASE WHEN {complete_scope} THEN {complete_power_sql} END AS hourly_total_kw,
+                CASE WHEN {complete_scope} THEN {energy_sql} END AS hourly_energy_kwh,
+                SUM(a.points_count) AS source_points
+            FROM filtered a
             GROUP BY a.bucket_start
         )
         SELECT

@@ -3,6 +3,7 @@ import argparse
 import os
 import sys
 from datetime import date, datetime, timedelta
+from statistics import mean, variance
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -219,25 +220,27 @@ def check_missing_hourly_row(q, fixture, analytics_settings=None):
     both = ['Meter A', 'Meter B']
 
     # Day expectations: full energy, available energy, strict power hours.
-    # Final hour expectations: full energy, available energy, available meters, total meters.
-    # In this fixture, each known hourly energy in kWh equals the corresponding power in kW.
+    # Final hour: full energy, strict power, available energy and power, available meters, total meters.
+    # The fixture keeps available energy in kWh equal to available power in kW.
     # Scope is the names present in each filtered period. A meter absent
     # throughout the period cannot be discovered from its aggregate rows.
     cases = (
-        ('complete', None, both, (48, 48, 24), (2, 2, 2, 2)),
-        ('missing B at 23:00', f'DELETE FROM {table} WHERE {last_b}', both, (None, 47, 23), (None, 1, 1, 2)),
-        ('missing B, filtered to A', f'DELETE FROM {table} WHERE {last_b}', ['Meter A'], (24, 24, 24), (1, 1, 1, 1)),
+        ('complete', None, both, (48, 48, 24), (2, 2, 2, 2, 2)),
+        ('missing B at 23:00', f'DELETE FROM {table} WHERE {last_b}', both, (None, 47, 23), (None, None, 1, 1, 2)),
+        ('missing B, filtered to A', f'DELETE FROM {table} WHERE {last_b}', ['Meter A'], (24, 24, 24), (1, 1, 1, 1, 1)),
         ('missing B at peak hour', f'DELETE FROM {table} WHERE {last_b}; '
          f'UPDATE {table} SET active_power_w_avg = 10000, energy_kwh = 10, available_energy_kwh = 10 '
-         f'WHERE {last_hour}', both, (None, 56, 23), (None, 10, 1, 2)),
+         f'WHERE {last_hour}', both, (None, 56, 23), (None, None, 10, 1, 2)),
         ('explicit NULL', f'UPDATE {table} SET active_power_w_avg = NULL, active_power_w_avg_count = 0, '
-         f'energy_kwh = NULL, available_energy_kwh = NULL WHERE {last_b}', both, (None, 47, 23), (None, 1, 1, 2)),
+         f'energy_kwh = NULL, available_energy_kwh = NULL WHERE {last_b}', both, (None, 47, 23), (None, None, 1, 1, 2)),
+        ('missing energy with known power', f'UPDATE {table} SET energy_kwh = NULL WHERE {last_b}',
+         both, (None, 48, 24), (None, 2, 2, 2, 2)),
         ('measured zero', f'UPDATE {table} SET active_power_w_avg = 0, energy_kwh = 0, '
-         f'available_energy_kwh = 0 WHERE {last_b}', both, (47, 47, 24), (1, 1, 2, 2)),
-        ('missing hour', f'DELETE FROM {table} WHERE {last_hour}', both, (None, 46, 23), (None, None, 0, 2)),
+         f'available_energy_kwh = 0 WHERE {last_b}', both, (47, 47, 24), (1, 1, 1, 2, 2)),
+        ('missing hour', f'DELETE FROM {table} WHERE {last_hour}', both, (None, 46, 23), (None, None, None, 0, 2)),
         ('legacy unknown metric count', f'UPDATE {table} SET active_power_w_avg_count = NULL, '
-         f'available_energy_kwh = NULL WHERE {last_b}', both, (None, 47, 23), (None, 1, 1, 2)),
-        ('B only in period 2', f'DELETE FROM {table} WHERE {first_day_b}', both, (24, 24, 24), (1, 1, 1, 1)),
+         f'available_energy_kwh = NULL WHERE {last_b}', both, (None, 47, 23), (None, None, 1, 1, 2)),
+        ('B only in period 2', f'DELETE FROM {table} WHERE {first_day_b}', both, (24, 24, 24), (1, 1, 1, 1, 1)),
     )
     differences = []
     for label, change, meters, (full, available, hours), final_hour in cases:
@@ -272,7 +275,7 @@ def check_missing_hourly_row(q, fixture, analytics_settings=None):
                 if label == 'missing B at 23:00':
                     check_missing_row_device_detail(q, request)
             last_point = points[-1] if points else {}
-            last_full, last_available, last_available_meters, scope = final_hour
+            last_full, last_power, last_available, last_available_meters, scope = final_hour
             # Every stored row in this fixture has one source point.
             latest_point = next((point for point in reversed(points) if point['points']), {})
             strict_power = [p['value'] for p in points if p['value'] is not None]
@@ -296,20 +299,43 @@ def check_missing_hourly_row(q, fixture, analytics_settings=None):
                 ('Django chart strict hours', hours, len(strict_power)),
                 ('Django chart final hour full energy', last_full, last_point.get('energy_kwh')),
                 ('Django chart final hour available energy', last_available, last_point.get('available_energy_kwh')),
-                ('Django chart final hour strict power', last_full, last_point.get('value')),
+                ('Django chart final hour strict power', last_power, last_point.get('value')),
                 ('Django chart final hour available power', last_available, last_point.get('available_value')),
                 ('Django chart final hour available meters', last_available_meters, last_point.get('available_meters')),
                 ('Django chart final hour meter scope', scope, last_point.get('total_meters')),
             )
             if analytics_settings is not None:
                 configured = analytics_settings.model_copy(update={'use_stored_energy': stored})
-                stats, next_stats = compare_periods(comparison, configured).periods
-                checks += (
-                    ('FastAPI period 1 full energy', full, stats.total_energy_kwh),
-                    ('FastAPI period 1 strict hours', hours, stats.observations),
-                    ('FastAPI period 2 full energy', 49 if meters == both else 24, next_stats.total_energy_kwh),
-                    ('FastAPI period 2 strict hours', 24, next_stats.observations),
-                )
+                result = compare_periods(comparison, configured)
+                stats, next_stats = result.periods
+                first_power = [scope] * 23
+                if last_power is not None:
+                    first_power.append(last_power)
+                second_power = [3] + [2] * 23 if meters == both else [1] * 24
+                for observed, expected_energy, expected_hours, expected_power in (
+                    (stats, full, hours, first_power),
+                    (next_stats, sum(second_power), 24, second_power),
+                ):
+                    checks += (
+                        (f'FastAPI {observed.key} full energy', expected_energy, observed.total_energy_kwh),
+                        (f'FastAPI {observed.key} strict hours', expected_hours, observed.observations),
+                        (f'FastAPI {observed.key} mean power', round(mean(expected_power), 12),
+                         round(observed.mean_kw, 12) if observed.mean_kw is not None else None),
+                        (f'FastAPI {observed.key} variance', round(variance(expected_power), 12),
+                         round(observed.variance_kw2, 12) if observed.variance_kw2 is not None else None),
+                    )
+                if label == 'missing B at 23:00':
+                    swapped_request = comparison.model_copy(update={
+                        'period_1': comparison_period, 'period_2': period,
+                    })
+                    swapped_result = compare_periods(swapped_request, configured)
+                    checks += (
+                        ('FastAPI swapped period 1', next_stats.model_copy(update={'key': 'period_1'}),
+                         swapped_result.periods[0]),
+                        ('FastAPI swapped period 2', stats.model_copy(update={'key': 'period_2'}),
+                         swapped_result.periods[1]),
+                        ('FastAPI swapped Z statistic', -result.z_statistic, swapped_result.z_statistic),
+                    )
             for metric, expected, actual in checks:
                 if actual != expected:
                     differences.append(f'{label} (stored={int(stored)}): {metric}: expected {expected}, got {actual}')
@@ -414,7 +440,7 @@ def main():
     assert load_days(date(2026,10,16), date(2026,10,17))[date(2026,10,16)]['Meter A'] is None
     check_available_energy(q, fixture)
     check_seven_daily_positions(q, fixture)
-    check_missing_hourly_row(q, fixture)
+    check_missing_hourly_row(q, fixture, settings)
     print('Consumer SQL checks passed: numeric weights, both energy modes, available data, seven Moscow dates and isolated zero.')
 
 

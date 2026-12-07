@@ -1,7 +1,8 @@
 """Actual consumer SQL against test aggregates, independent of SQL-string assertions."""
+import argparse
 import os
 import sys
-from datetime import date
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -193,12 +194,117 @@ def check_seven_daily_positions(q, fixture):
         assert all(p['value'] is None and p['energy_kwh'] is None for p in points)
 
 
+def check_missing_hourly_row(q, fixture, settings):
+    """Check both consumers against one contract on disposable hourly aggregates."""
+    from app.schemas.period_comparison import PeriodComparisonRequest, PeriodInput
+    from app.services.period_comparison import compare_periods
+    from django.test import override_settings
+
+    day = date(2026, 10, 15)
+    next_day = day + timedelta(days=1)
+    period = PeriodInput(date_from=day, date_to=day)
+    comparison_period = PeriodInput(date_from=next_day, date_to=next_day)
+    request = SimpleNamespace(query_params={
+        'from': '2026-10-15T00:00:00+03:00', 'to': '2026-10-15T23:59:59+03:00',
+        'granularity': 'hour',
+    })
+    start = datetime.fromisoformat(request.query_params['from'])
+    expected_timestamps = [start + timedelta(hours=hour) for hour in range(24)]
+    table = 'student_schema.electricity_sensor_readings_hourly'
+    last_hour = "bucket_start = TIMESTAMPTZ '2026-10-15 23:00+03'"
+    last_b = f"{last_hour} AND sensor_name = 'Meter B'"
+    first_day_b = "bucket_start < TIMESTAMPTZ '2026-10-16 00:00+03' AND sensor_name = 'Meter B'"
+    both = ['Meter A', 'Meter B']
+
+    # Day expectations: full energy, available energy, strict power hours.
+    # Final hour expectations: full energy, available energy, available meters, total meters.
+    # In this fixture, each known hourly energy in kWh equals the corresponding power in kW.
+    # Scope is the names present in each filtered period. A meter absent
+    # throughout the period cannot be discovered from its aggregate rows.
+    cases = (
+        ('complete', None, both, (48, 48, 24), (2, 2, 2, 2)),
+        ('missing B at 23:00', f'DELETE FROM {table} WHERE {last_b}', both, (None, 47, 23), (None, 1, 1, 2)),
+        ('missing B, filtered to A', f'DELETE FROM {table} WHERE {last_b}', ['Meter A'], (24, 24, 24), (1, 1, 1, 1)),
+        ('explicit NULL', f'UPDATE {table} SET active_power_w_avg = NULL, active_power_w_avg_count = 0, '
+         f'energy_kwh = NULL, available_energy_kwh = NULL WHERE {last_b}', both, (None, 47, 23), (None, 1, 1, 2)),
+        ('measured zero', f'UPDATE {table} SET active_power_w_avg = 0, energy_kwh = 0, '
+         f'available_energy_kwh = 0 WHERE {last_b}', both, (47, 47, 24), (1, 1, 2, 2)),
+        ('missing hour', f'DELETE FROM {table} WHERE {last_hour}', both, (None, 46, 23), (None, None, 0, 2)),
+        ('legacy unknown metric count', f'UPDATE {table} SET active_power_w_avg_count = NULL, '
+         f'available_energy_kwh = NULL WHERE {last_b}', both, (None, 47, 23), (None, 1, 1, 2)),
+        ('B only in period 2', f'DELETE FROM {table} WHERE {first_day_b}', both, (24, 24, 24), (1, 1, 1, 1)),
+    )
+    differences = []
+    for label, change, meters, (full, available, hours), final_hour in cases:
+        with psycopg.connect(fixture.target_dsn) as connection:
+            connection.execute(f'TRUNCATE {table}')
+            connection.execute(f'''
+                INSERT INTO {table} (bucket_start, sensor_name, points_count,
+                    active_power_w_avg, active_power_w_avg_count, energy_kwh, available_energy_kwh)
+                SELECT ts, meter, 1, 1000, 1, 1, 1
+                FROM generate_series(TIMESTAMPTZ '2026-10-15 00:00+03',
+                    TIMESTAMPTZ '2026-10-16 23:00+03', INTERVAL '1 hour') AS hours(ts)
+                CROSS JOIN (VALUES ('Meter A'), ('Meter B')) AS meters(meter)
+            ''')
+            # Vary period 2 so a difference in means has a defined Z statistic.
+            connection.execute(f'''
+                UPDATE {table}
+                SET active_power_w_avg = 2000, energy_kwh = 2, available_energy_kwh = 2
+                WHERE bucket_start = TIMESTAMPTZ '2026-10-16 00:00+03' AND sensor_name = 'Meter B'
+            ''')
+            if change:
+                connection.execute(change)
+
+        request.query_params['data_name'] = ','.join(meters)
+        comparison = PeriodComparisonRequest(
+            period_1=period, period_2=comparison_period, data_names=meters,
+        )
+        for stored in (False, True):
+            with override_settings(ENERGY_USE_STORED_ENERGY=stored):
+                summary = q.get_summary(request)
+                points = q.get_timeseries(request)['points']
+            analytics_settings = settings.model_copy(update={'use_stored_energy': stored})
+            stats, next_stats = compare_periods(comparison, analytics_settings).periods
+            last_point = points[-1] if points else {}
+            last_full, last_available, last_available_meters, scope = final_hour
+            chart_energy = [p['energy_kwh'] for p in points if p['energy_kwh'] is not None]
+            chart_total = sum(chart_energy) if len(chart_energy) == 24 else None
+            chart_available = sum(p['available_energy_kwh'] for p in points if p['available_energy_kwh'] is not None)
+            checks = (
+                ('Django summary full energy', full, summary['total_energy_kwh']),
+                ('Django summary available energy', available, summary['available_energy_kwh']),
+                ('Django chart Moscow hours', expected_timestamps, [p['timestamp'] for p in points]),
+                ('Django chart full energy', full, chart_total),
+                ('Django chart available energy', available, chart_available),
+                ('Django chart strict hours', hours, sum(p['value'] is not None for p in points)),
+                ('Django chart final hour full energy', last_full, last_point.get('energy_kwh')),
+                ('Django chart final hour available energy', last_available, last_point.get('available_energy_kwh')),
+                ('Django chart final hour strict power', last_full, last_point.get('value')),
+                ('Django chart final hour available power', last_available, last_point.get('available_value')),
+                ('Django chart final hour available meters', last_available_meters, last_point.get('available_meters')),
+                ('Django chart final hour meter scope', scope, last_point.get('total_meters')),
+                ('FastAPI period 1 full energy', full, stats.total_energy_kwh),
+                ('FastAPI period 1 strict hours', hours, stats.observations),
+                ('FastAPI period 2 full energy', 49 if meters == both else 24, next_stats.total_energy_kwh),
+                ('FastAPI period 2 strict hours', 24, next_stats.observations),
+            )
+            for metric, expected, actual in checks:
+                if actual != expected:
+                    differences.append(f'{label} (stored={int(stored)}): {metric}: expected {expected}, got {actual}')
+
+    if differences:
+        raise SystemExit('Missing hourly row contract differences:\n' + '\n'.join(differences))
+    print('Missing hourly row contract passed in both energy modes.')
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check-missing-row-contract', action='store_true')
+    args = parser.parse_args()
     from adapter.tests.test_adapter import IntegrationTests
     IntegrationTests.setUpClass()
     fixture = IntegrationTests()
     fixture.setUp()
-    fixture.run_refresh(True)
     os.environ.update({
         'POSTGRES_HOST': 'db', 'POSTGRES_PORT': '5432', 'POSTGRES_USER': 'postgres',
         'POSTGRES_PASSWORD': 'adapter-test-only', 'DJANGO_POSTGRES_DB': 'test_adapter_target',
@@ -209,6 +315,18 @@ def main():
     import django
     django.setup()
     from apps.consumption import dashboard_queries as q
+    sys.path.insert(0, '/app/analytics')
+    from app.core.config import Settings
+    from app.schemas.period_comparison import PeriodInput
+    from app.services.period_comparison import fetch_period_stats
+    settings = Settings(ANALYTICS_POSTGRES_HOST='db', ANALYTICS_POSTGRES_PORT=5432,
+                        ANALYTICS_POSTGRES_DB='test_adapter_target', ANALYTICS_POSTGRES_USER='postgres',
+                        ANALYTICS_POSTGRES_PASSWORD='adapter-test-only', ENERGY_USE_STORED_ENERGY=True)
+    if args.check_missing_row_contract:
+        check_missing_hourly_row(q, fixture, settings)
+        return
+
+    fixture.run_refresh(True)
     request = SimpleNamespace(query_params={'from': '2026-10-15T00:00:00+03:00', 'to': '2026-10-15T23:59:59+03:00', 'granularity': 'hour'})
     metadata = "WITH devices AS (SELECT 'Meter A'::text data_name, 'Meter A'::text dashboard_label, '101'::text power_location), breakers AS (SELECT 'Meter A'::text data_name, '101'::text room)"
     with patch.object(q, '_matching_data_names', return_value=['Meter A']), patch.object(q, '_with_metadata', return_value=metadata), patch.object(q, '_device_labels', return_value={}):
@@ -224,13 +342,6 @@ def main():
         assert q.get_summary(request)['total_energy_kwh'] is None
         assert q.get_top_devices(request)[0]['energy_kwh'] is None
         assert q.get_room_loads(request)[0]['energy_kwh'] is None
-    sys.path.insert(0, '/app/analytics')
-    from app.core.config import Settings
-    from app.schemas.period_comparison import PeriodInput
-    from app.services.period_comparison import fetch_period_stats
-    settings = Settings(ANALYTICS_POSTGRES_HOST='db', ANALYTICS_POSTGRES_PORT=5432,
-                        ANALYTICS_POSTGRES_DB='test_adapter_target', ANALYTICS_POSTGRES_USER='postgres',
-                        ANALYTICS_POSTGRES_PASSWORD='adapter-test-only', ENERGY_USE_STORED_ENERGY=True)
     result = fetch_period_stats(PeriodInput(date_from=date(2026, 10, 15), date_to=date(2026, 10, 15)), 'period_1', ['Meter A'], settings)
     assert result.total_energy_kwh is None
     assert result.mean_kw == 2 and result.observations == 24

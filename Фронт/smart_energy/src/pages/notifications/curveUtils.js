@@ -1,6 +1,8 @@
+// Начальные настройки формы, пока пользователь не задал свои.
 export const DEFAULT_RULE = { method: 'mean', window_mode: 'last_n', history_days: 7, date_from: null,
   date_to: null, day_group: 'day_type', minimum_days: 1, mode: 'daily', absolute_threshold: '0', data_mode: 'strict', meters: [], min_time_percent: '90', min_meters_percent: '90' }
 
+// Дата по Москве; offset = -1 даёт вчерашний день.
 export function moscowDay(offset = 0, now = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow',
     year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map(p => [p.type, p.value]))
@@ -9,6 +11,7 @@ export function moscowDay(offset = 0, now = new Date()) {
   return value.toISOString().slice(0, 10)
 }
 
+// Проверяем форму до запроса: даты, N, пороги и выбранные счётчики.
 export function ruleErrors(draft, day, today = moscowDay()) {
   const rule = draft.baseline
   const errors = []
@@ -32,13 +35,16 @@ export function ruleErrors(draft, day, today = moscowDay()) {
   return errors
 }
 
+// Готовим точки для Recharts. Неизвестное остаётся null, настоящий ноль — нулём.
 export function chartPoints(points) {
   const finite = value => value == null || !Number.isFinite(Number(value)) ? null : Number(value)
   return points.map(p => ({ ...p, actual_kwh: finite(p.actual_kwh), expected_kwh: finite(p.expected_kwh),
+    // Отдельная линия для известных измерений, не прошедших проверку полноты.
     available_only_kwh: finite(p.actual_kwh) === null ? finite(p.display_kwh) : null,
     band: p.lower == null || p.upper == null ? null : [finite(p.lower), finite(p.upper)] }))
 }
 
+// Добавляем знак процента; при отсутствии значения выводим прочерк.
 export function percentage(value) {
   return value == null || !Number.isFinite(Number(value)) ? '—' : `${Number(value) > 0 ? '+' : ''}${Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 2 })}%`
 }

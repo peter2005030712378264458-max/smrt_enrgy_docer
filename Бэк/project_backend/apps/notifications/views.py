@@ -18,10 +18,12 @@ from .preview import preview_curve
 from .models import DailyConsumptionReport, NotificationPreference
 
 
+# Какие настройки разрешено прислать с формы.
 class PreferenceInput(serializers.Serializer):
     enabled = serializers.BooleanField(required=False)
     baseline = serializers.JSONField(required=False)
 
+    # Проверяем правило и существование выбранных электросчётчиков.
     def validate_baseline(self, value):
         try:
             rule=normalize_rule(value)
@@ -38,6 +40,7 @@ class PreferenceInput(serializers.Serializer):
         min_value=Decimal('0.01'), max_value=Decimal('10000'), required=False)
 
 
+# Собираем ответ с настройками в том виде, который ждёт страница.
 def preference_data(preference):
     return {'enabled': preference.effective_enabled, 'baseline': normalize_rule(preference.baseline_config),
             'legacy_rule': not bool(preference.baseline_config), 'threshold_percent': str(preference.threshold_percent),
@@ -47,6 +50,7 @@ def preference_data(preference):
             'last_check_at': preference.last_check_at}
 
 
+# GET читает личные настройки, PATCH сохраняет изменения.
 class PreferenceView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -59,6 +63,7 @@ class PreferenceView(APIView):
         data.is_valid(raise_exception=True)
         if set(request.data) - {'enabled', 'threshold_percent', 'baseline'}:
             return Response({'detail': 'Допустимы только enabled, threshold_percent и baseline.'}, status=400)
+        # Сохраняем всё вместе; параллельный запрос не должен затереть эти изменения.
         with transaction.atomic():
             NotificationPreference.objects.get_or_create(user=request.user)
             preference = NotificationPreference.objects.select_for_update().get(user=request.user)
@@ -75,7 +80,7 @@ class PreferenceView(APIView):
                         preference.last_processed = None
                         preference.monitor_from = timezone.now().astimezone(ZoneInfo('Europe/Moscow')).date()-timedelta(days=1)
                     preference.baseline_config = baseline
-                # Old workers only understand daily constants. Disable their path for this rule.
+                # Новое правило обрабатывает новый worker; старый путь для него выключаем.
                 preference.enabled = False
                 preference.rule_enabled = desired_enabled
             else:
@@ -86,6 +91,7 @@ class PreferenceView(APIView):
         return Response(preference_data(preference))
 
 
+# История только текущего пользователя, по 20 отчётов на страницу.
 class ReportsView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -106,10 +112,12 @@ class ReportsView(APIView):
                          'results': list(queryset.values(*fields)[(page-1)*20:page*20])})
 
 
+# Для предварительного расчёта к настройкам добавляется проверяемая дата.
 class CurveInput(PreferenceInput):
     day = serializers.DateField(required=True)
 
 
+# Список электросчётчиков для выбора на странице.
 class MeterOptionsView(APIView):
     permission_classes=[IsAuthenticated]
 
@@ -118,10 +126,12 @@ class MeterOptionsView(APIView):
         return Response({'meters':meter_options()})
 
 
+# Кнопка «Рассчитать и показать» обращается сюда. Настройки и отчёты не записываем.
 class CurvePreviewView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        # GET нужен форме, чтобы предложить дату с агрегатами.
         return Response(available_dates())
 
     def post(self, request):
@@ -129,11 +139,13 @@ class CurvePreviewView(APIView):
             return Response({'detail':'Неизвестные параметры проверки'},status=400)
         data = CurveInput(data=request.data)
         data.is_valid(raise_exception=True)
+        # Берём параметры из запроса; недостающие — из сохранённого правила.
         preference = NotificationPreference.objects.filter(user=request.user).first()
         rule = data.validated_data.get('baseline') or normalize_rule(preference.baseline_config if preference else {})
         threshold = data.validated_data.get('threshold_percent', preference.threshold_percent if preference else Decimal(30))
         try:
             result = preview_curve(data.validated_data['day'],rule,threshold)
+        # 202 — источник ещё читается; странице нужно повторить запрос позже.
         except DataPending as error:
             return Response({'state':'pending','detail':str(error)},status=202)
         except ValueError as error:

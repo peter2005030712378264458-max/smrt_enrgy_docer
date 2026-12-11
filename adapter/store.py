@@ -9,6 +9,9 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+LATEST_PREVIEW = """FROM jobs WHERE profile_id=%s AND kind='preview' AND status='succeeded'
+    ORDER BY finished_at DESC NULLS LAST, created_at DESC, id DESC LIMIT 1"""
+
 DDL = '''
 CREATE SCHEMA IF NOT EXISTS adapter_control;
 CREATE TABLE IF NOT EXISTS adapter_control.profiles (
@@ -122,17 +125,68 @@ class Store:
     def enqueue(self, profile_id, kind, begin=None, end=None, preview_id=None, slot=None):
         job_id = str(uuid.uuid4())
         with self.connection() as conn:
-            if kind == 'preview':
-                conn.execute('UPDATE profiles SET validated=false WHERE id=%s', (profile_id,))
             return conn.execute('''INSERT INTO jobs(id,profile_id,kind,date_from,date_to,preview_id,slot)
                 VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(slot) DO NOTHING RETURNING *''',
                 (job_id, profile_id, kind, begin, end, preview_id, slot)).fetchone()
 
-    def event(self, job_id, event):
-        self.query('''UPDATE jobs SET events=(
+    def latest_preview(self, profile_id):
+        return self.query('SELECT id, events ' + LATEST_PREVIEW, (profile_id,), one=True)
+
+    @staticmethod
+    def _latest_preview_id(conn, profile_id):
+        latest = conn.execute('SELECT id ' + LATEST_PREVIEW, (profile_id,)).fetchone()
+        return latest['id'] if latest else None
+
+    @contextmanager
+    def guard_write(self, profile_id, preview_id, *, scheduled):
+        # A coordinator changing the admission or active profile waits for this day's write.
+        with self.connection() as conn:
+            profile = conn.execute('SELECT active, validated FROM profiles WHERE id=%s FOR SHARE',
+                                   (profile_id,)).fetchone()
+            if not profile or not profile['validated'] or (scheduled and not profile['active']):
+                raise ValueError('Допуск профиля изменился до записи суток; прежние агрегаты сохранены')
+            if self._latest_preview_id(conn, profile_id) != preview_id:
+                raise ValueError('Предварительный расчёт профиля изменился до записи суток; прежние агрегаты сохранены')
+            yield
+
+    def complete_preview(self, job, previous_preview_id):
+        with self.connection() as conn:
+            profile_id = job['profile_id']
+            profile = conn.execute('SELECT validated FROM profiles WHERE id=%s FOR UPDATE',
+                                   (profile_id,)).fetchone()
+            if self._latest_preview_id(conn, profile_id) != previous_preview_id:
+                raise ValueError('Профиль уже подтверждён более новым предварительным расчётом')
+            changed = not profile['validated']
+            if changed:
+                conn.execute('UPDATE profiles SET validated=true WHERE id=%s', (profile_id,))
+            completed = conn.execute("""UPDATE jobs SET status='succeeded', error=NULL, finished_at=now()
+                WHERE id=%s AND attempts=%s AND status IN ('queued','running')""",
+                (job['id'], job['attempts'])).rowcount
+            if not completed:
+                raise ValueError('Попытка предварительного расчёта уже завершена или заменена')
+        return changed
+
+    def revoke_profile(self, job, reason, previous_preview_id):
+        with self.connection() as conn:
+            profile_id = job['profile_id']
+            profile = conn.execute('SELECT validated FROM profiles WHERE id=%s FOR UPDATE',
+                                   (profile_id,)).fetchone()
+            if not profile or not profile['validated'] or self._latest_preview_id(conn, profile_id) != previous_preview_id:
+                return False
+            conn.execute('UPDATE profiles SET validated=false WHERE id=%s', (profile_id,))
+            self._append_event(conn, job['id'], {'event': 'profile_blocked', 'reason': reason})
+        return True
+
+    @staticmethod
+    def _append_event(conn, job_id, event):
+        conn.execute('''UPDATE jobs SET events=(
             SELECT COALESCE(jsonb_agg(value ORDER BY n),'[]'::jsonb) FROM
             (SELECT value,n FROM jsonb_array_elements(events || %s::jsonb) WITH ORDINALITY AS e(value,n)
              ORDER BY n DESC LIMIT 800) recent) WHERE id=%s''', (Jsonb([event]), job_id))
+
+    def event(self, job_id, event):
+        with self.connection() as conn:
+            self._append_event(conn, job_id, event)
 
     def claim(self):
         return self.query('''UPDATE jobs SET status='running', started_at=now(),

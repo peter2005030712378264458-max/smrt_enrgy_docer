@@ -347,6 +347,13 @@ class IntegrationTests(unittest.TestCase):
     def controller(self):
         return Controller(self.store, {'paradigm': self.source_dsn})
 
+    def approve_and_activate(self, controller, document, begin, end):
+        profile = controller.dispatch('POST', '/profiles', document)
+        preview = self.store.enqueue(profile['id'], 'preview', begin, end)
+        process_job(controller, preview)
+        self.assertEqual(self.store.job(preview['id'])['status'], 'succeeded')
+        return controller.dispatch('POST', f"/profiles/{profile['id']}/activate", {})
+
     def test_control_workflow_preview_apply_activate_and_progress(self):
         controller = self.controller()
         with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.target_dsn}):
@@ -381,6 +388,9 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual([e['event'] for e in self.store.job(job['id'])['events']], ['first', 'second'])
 
     def test_worker_writes_two_successive_moscow_days_once(self):
+        from adapter.completeness import resolve_profile
+        from adapter.live import live_hours
+        from adapter.notification_data import profile_settings
         from adapter.service import worker
         controller=self.controller()
         with psycopg.connect(self.source_dsn) as conn:
@@ -409,17 +419,54 @@ class IntegrationTests(unittest.TestCase):
                 else: self.stopped=True
                 return self.stopped
         with patch.dict(os.environ,{'ENERGY_AGG_TARGET_DSN':self.target_dsn}):
-            profile=controller.dispatch('POST','/profiles',self.profile)
-            preview=self.store.enqueue(profile['id'],'preview',date(2026,10,15),date(2026,10,16))
-            process_job(controller,preview)
-            self.store.query("UPDATE jobs SET status='succeeded' WHERE id=%s",(preview['id'],))
-            controller.dispatch('POST',f"/profiles/{profile['id']}/activate",{})
+            profile = IntegrationTests.approve_and_activate(
+                self, controller, self.profile, date(2026, 10, 15), date(2026, 10, 16))
             self.store.query('UPDATE profiles SET processed_until=%s,attempted_until=%s WHERE id=%s',
                              (date(2026,10,16),date(2026,10,16),profile['id']))
-            self.store.query('UPDATE settings SET enabled=true,repeat_minutes=0')
-            stop=Stop()
-            with patch('adapter.service.datetime',Clock):
-                worker(controller,stop)
+            controller.dispatch('POST', '/schedule', {'enabled': True, 'repeat_minutes': 0})
+            future = self.store.enqueue(profile['id'], 'preview', date(2026, 10, 16), date(2026, 10, 17))
+            unavailable = self.store.enqueue(profile['id'], 'preview', date(2026, 10, 15), date(2026, 10, 16))
+            interrupted = self.store.enqueue(profile['id'], 'preview', date(2026, 10, 15), date(2026, 10, 16))
+            self.store.query("UPDATE jobs SET status='running', attempts=1 WHERE id=%s", (interrupted['id'],))
+            self.store.event(interrupted['id'], {'event': 'plan', 'algorithm_version': 2,
+                                                 'to_exclusive': '2026-10-15T00:00:00+03:00'})
+            self.store.event(interrupted['id'], {'event': 'schema', 'signature': 'obsolete',
+                                                 'directory_signature': 'obsolete'})
+            self.assertTrue(self.store.profile(profile['id'])['validated'])
+            checked_previews = []
+
+            def verify_approval(*args):
+                job = args[1]
+                try:
+                    if job['id'] == unavailable['id']:
+                        with patch('adapter.service.directory_names',
+                                   side_effect=psycopg.OperationalError('simulated source disconnect')):
+                            return process_job(*args)
+                    return process_job(*args)
+                finally:
+                    if job['kind'] == 'preview':
+                        self.assertTrue(self.store.profile(profile['id'])['validated'])
+                        self.assertEqual(resolve_profile(controller)[3], profile['id'])
+                        self.assertEqual(profile_settings(controller)[1], profile['signature'])
+                        live = live_hours(controller, datetime(2026, 10, 16, 21, tzinfo=timezone.utc))
+                        self.assertEqual(live['profile_id'], profile['id'])
+                        checked_previews.append(job['id'])
+
+            with patch('adapter.service.datetime', Clock), \
+                    patch('adapter.service.process_job', side_effect=verify_approval):
+                worker(controller, Stop())
+            queued_apply = controller.dispatch('POST', '/jobs', {
+                'kind': 'apply', 'profile_id': profile['id'], 'preview_id': interrupted['id'],
+                'from': '2026-10-15', 'to': '2026-10-16',
+            })
+            self.assertEqual(queued_apply['status'], 'queued')
+        failed = self.store.job(future['id'])
+        self.assertEqual(failed['status'], 'failed')
+        self.assertIn('нет завершённых суток', failed['error'])
+        self.assertEqual(self.store.job(unavailable['id'])['status'], 'failed')
+        self.assertEqual((self.store.job(interrupted['id'])['status'],
+                          self.store.job(interrupted['id'])['attempts']), ('succeeded', 2))
+        self.assertEqual(checked_previews, [future['id'], unavailable['id'], interrupted['id']])
         jobs=self.store.query("SELECT status,date_from,date_to,slot FROM jobs WHERE kind='scheduled' ORDER BY date_from")
         self.assertEqual([(j['date_from'],j['date_to'],j['status']) for j in jobs],
                          [(date(2026,10,16),date(2026,10,17),'succeeded'),
@@ -442,6 +489,7 @@ class IntegrationTests(unittest.TestCase):
             apply=self.store.enqueue(profile['id'],'apply',date(2026,10,15),date(2026,10,16),preview_id=preview['id'])
             process_job(controller,apply)
             self.store.query("UPDATE jobs SET status='succeeded' WHERE id=%s",(apply['id'],))
+            controller.dispatch('POST',f"/profiles/{profile['id']}/activate",{})
             job=self.store.enqueue(profile['id'],'scheduled',date(2026,10,15),date(2026,10,16),slot='retry-source-test')
             owner=self
             class Stop:
@@ -478,7 +526,7 @@ class IntegrationTests(unittest.TestCase):
     def test_commit_before_control_failure_can_be_retried(self):
         controller = self.controller()
         with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.target_dsn}):
-            profile = controller.dispatch('POST', '/profiles', self.profile)
+            profile = self.approve_and_activate(controller, self.profile, date(2026, 10, 15), date(2026, 10, 16))
             job = self.store.enqueue(profile['id'], 'scheduled', date(2026, 10, 15), date(2026, 10, 16))
             with patch.object(self.store, 'record_day', side_effect=psycopg.OperationalError('simulated control disconnect')):
                 with self.assertRaises(psycopg.OperationalError):
@@ -492,7 +540,7 @@ class IntegrationTests(unittest.TestCase):
     def test_repeat_cannot_skip_a_failed_earlier_day(self):
         controller = self.controller()
         with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.target_dsn}):
-            profile = controller.dispatch('POST', '/profiles', self.profile)
+            profile = self.approve_and_activate(controller, self.profile, date(2026, 10, 15), date(2026, 10, 16))
             self.store.query('UPDATE adapter_control.profiles SET processed_until=%s WHERE id=%s',
                              (date(2026, 10, 14), profile['id']))
             repeat = self.store.enqueue(profile['id'], 'scheduled', date(2026, 10, 15), date(2026, 10, 16), slot='repeat')

@@ -22,7 +22,7 @@ test('summary and rooms fail independently and recover', async ({ page }) => {
   await page.goto('/dashboard')
   const select = page.getByRole('combobox', { name: 'Счетчик', exact: true })
   const card = page.locator('.accent-danger .energy-kpi-card__value')
-  const empty = page.getByText(/Нет подтверждённых значений энергии по помещениям/)
+  const empty = page.getByText(/Нет данных по помещениям/)
   const failed = page.getByText(/Не удалось загрузить потребление по помещениям/)
   await expect(empty).toBeVisible()
   await select.selectOption('A')

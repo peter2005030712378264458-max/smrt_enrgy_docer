@@ -1,9 +1,7 @@
 import { useRef, useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { useOutletContext } from 'react-router'
 import { aggregationRequest, getSourceTables } from '../../features/aggregation/api/aggregationApi.js'
-import { ROUTES } from '../../app/routes.js'
 import { formatDateTime, formatNumber } from '../dashboard/dashboardUtils.js'
-import ThemeToggle from '../../shared/theme/ThemeToggle.jsx'
 import ColumnMappingEditor from './ColumnMappingEditor.jsx'
 import ConnectionEditor from './ConnectionEditor.jsx'
 import { mappingAvailability, METRIC_LABELS } from './mappingAvailability.js'
@@ -57,6 +55,7 @@ function moscowDate(offset = 0) {
 }
 
 export default function AggregationPage() {
+  const setCanManageAggregation = useOutletContext()
   const [capabilities, setCapabilities] = useState(null)
   const [aliases, setAliases] = useState([])
   const [addingConnection, setAddingConnection] = useState(false)
@@ -126,6 +125,7 @@ export default function AggregationPage() {
         const caps = await aggregationRequest('capabilities')
         if (!alive) return
         setCapabilities(caps)
+        setCanManageAggregation(caps.can_manage)
         if (!caps.can_manage) return
         refresh.current = requestUpdate
         requestUpdate()
@@ -139,7 +139,7 @@ export default function AggregationPage() {
       clearTimeout(timer)
       refresh.current = null
     }
-  }, [])
+  }, [setCanManageAggregation])
 
   const inspectionJob = jobs.find((job) => job.id === inspectionId)
   const detail = useJobDetail(jobs.find(job => job.id === focusedJob), setError)
@@ -187,8 +187,8 @@ export default function AggregationPage() {
   }
 
   return (
-    <main className="aggregation-page">
-      <header className="aggregation-header"><div><Link to={ROUTES.dashboard}>← Дашборд</Link><h1>Источники и агрегации</h1><p>Настройка измерений, проверка качества и история обработки</p></div><ThemeToggle /></header>
+    <section className="energy-view active aggregation-page">
+      <header className="energy-topbar"><h1>Источники и агрегации</h1></header>
       {error && <div className="aggregation-message error" role="alert">{error}</div>}
       {notice && <div className="aggregation-message" role="status">{notice}</div>}
       {capabilities && !capabilities.can_manage ? <p>Управление доступно операторам с правами сотрудника.</p> : capabilities?.can_manage ? <>
@@ -262,7 +262,7 @@ export default function AggregationPage() {
         </section>
         {dayResults.some(result => result.outcome === 'skipped') && <section className="aggregation-card"><h2>Пропущенные дни активного профиля</h2>{dayResults.filter(result => result.outcome === 'skipped').map(result => <p key={result.day}>{result.day}: {result.reason}</p>)}</section>}
       </> : !error && <p role="status">Проверяем доступ…</p>}
-    </main>
+    </section>
   )
 }
 

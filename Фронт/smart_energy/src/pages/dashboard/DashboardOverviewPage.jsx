@@ -130,84 +130,71 @@ export default function DashboardOverviewPage() {
 
       {ready && !current && <div role="status">Загружаем показатели…</div>}
       {failures.summary && <div className="energy-alert" role="alert">Сводка недоступна. Показаны доступные данные графика.</div>}
-      {summary?.unverified_rows > 0 && <div className="energy-alert" role="status">
-        В выборке есть непроверенная история: {formatNumber(summary.unverified_rows, 0)} агрегатов.
-        Её энергия и средние без достоверного числа измерений не считаются подтверждёнными.
-        Для таких значений показано «—». Остальные доступные данные сохранены.
-      </div>}
-
-      {coverage.isPartial && <div className="energy-alert" role="status">
-        Показана мощность по доступным данным. {powerScopeLabel}.
-        {' '}Полнота может меняться по времени; число учтённых счётчиков видно в подсказке графика.
-        Полная мощность всех счётчиков неизвестна.
+      {summary?.unverified_rows > 0 && <div className="energy-quality-note" role="status">
+        Часть истории не проверена · {formatNumber(summary.unverified_rows, 0)} записей
       </div>}
 
       <section className="energy-kpi-grid">
         <article className="energy-kpi-card accent-primary">
           <div className="energy-kpi-card__label">{coverage.isPartial ? 'Средняя доступная мощность' : 'Средняя мощность'}</div>
           <div className="energy-kpi-card__value">{formatNumber(powerStats.avgKw)} <span>кВт</span></div>
-          <div className="energy-kpi-card__meta">{powerScopeLabel}</div>
+          {coverage.isPartial && <div className="energy-kpi-card__meta">{powerScopeLabel}</div>}
         </article>
         <article className="energy-kpi-card">
           <div className="energy-kpi-card__label">{partialEnergy ? 'Энергия по доступным данным' : 'Энергия за период'}</div>
           <div className="energy-kpi-card__value">{formatNumber(displayedEnergy, 2)} <span>кВт·ч</span></div>
-          <div className="energy-kpi-card__meta">{summary?.total_energy_kwh == null
-            ? 'Полное потребление неизвестно: часть измерений отсутствует'
-            : `${formatDateTime(summary?.date_from)} - ${formatDateTime(summary?.date_to)}`}</div>
         </article>
         <article className="energy-kpi-card accent-warning">
-          <div className="energy-kpi-card__label">{coverage.isPartial ? 'Максимальная доступная мощность' : 'Максимальная мощность'}</div>
+          <div className="energy-kpi-card__label">{coverage.isPartial ? 'Пик доступной мощности' : 'Максимальная мощность'}</div>
           <div className="energy-kpi-card__value">{formatNumber(powerStats.maxKw)} <span>кВт</span></div>
-          <div className="energy-kpi-card__meta">максимум за выбранный период</div>
         </article>
         <article className="energy-kpi-card accent-danger">
-          <div className="energy-kpi-card__label">Счетчики в выборке</div>
+          <div className="energy-kpi-card__label">Счётчики в выборке</div>
           <div className="energy-kpi-card__value">{formatNumber(summary?.devices_count, 0)} <span>шт.</span></div>
-          <div className="energy-kpi-card__meta">Позиций периода: {formatNumber(powerStats.pointsCount, 0)} · с мощностью: {formatNumber(powerStats.knownPointsCount, 0)}</div>
         </article>
       </section>
 
-      <DeviceAvailabilityPanel />
-
       <section className="energy-content-grid energy-content-grid--main">
         <article className="energy-panel energy-chart-panel">
-          <div className="energy-panel__head"><div><h2>Динамика активной мощности</h2><p>{coverage.isPartial
-            ? 'Сумма мощности доступных счётчиков; отсутствующие данные показаны как пропуски'
-            : 'Почасовая, посуточная или понедельная агрегация по выбранному периоду'}</p></div></div>
+          <div className="energy-panel__head energy-power-heading">
+            <h2>Динамика активной мощности</h2>
+            <span className="energy-chart-count">Точек с данными · {formatNumber(powerStats.knownPointsCount, 0)} из {formatNumber(powerStats.pointsCount, 0)}</span>
+          </div>
           <div className="energy-chart-wrap">{failures.timeseries ? <div role="alert">Не удалось загрузить график мощности</div> : <PowerTrendChart points={timeseries} granularity={queryParams.granularity} />}</div>
         </article>
         <article className="energy-panel">
-          <div className="energy-panel__head compact"><div><h2>Топ счетчиков</h2><p>По суммарной энергии в выбранном периоде</p></div></div>
+          <div className="energy-panel__head compact"><h2>Топ счётчиков по энергии</h2></div>
           <div className="energy-event-list">
             {failures.top ? <div role="alert">Не удалось загрузить рейтинг счётчиков</div> : rankedDevices.length ? rankedDevices.slice(0, 6).map((device, index) => (
               <article className="energy-event-item" key={device.data_name}>
                 <div className="energy-event-item__time">#{index + 1}</div>
                 <div className="energy-event-item__body"><div className="energy-event-item__title">{getDeviceLabel(device)}</div><div className="energy-event-item__text">{formatNumber(device.energy_kwh, 0)} кВт·ч · максимум {formatNumber(device.max_power_kw)} кВт</div></div>
               </article>
-            )) : <div className="energy-list-empty" role="status">Нет подтверждённых значений энергии за выбранный период</div>}
+            )) : <div className="energy-list-empty" role="status">Нет данных об энергии</div>}
           </div>
         </article>
       </section>
 
+      <DeviceAvailabilityPanel />
       <DeviceCompletenessCalendar />
 
       <section className="energy-content-grid energy-content-grid--secondary">
         <article className="energy-panel">
-          <div className="energy-panel__head compact"><div><h2>Потребление по помещениям</h2><p>Помещения, связанные со счетчиками через справочники</p></div></div>
+          <div className="energy-panel__head compact"><h2>Потребление по помещениям</h2></div>
           {failures.rooms ? <div role="alert">Не удалось загрузить потребление по помещениям</div> : <RoomConsumptionChart rooms={roomLoads} />}
         </article>
         <article className="energy-panel">
-          <div className="energy-panel__head compact"><div><h2>Краткая сводка</h2><p>Параметры выбранной выборки из базы</p></div></div>
+          <div className="energy-panel__head compact"><h2>Краткая сводка</h2></div>
           <div className="energy-summary-list">
-            <SummaryItem label="Средняя мощность периода" value={`${formatNumber(powerStats.avgKw)} кВт`} note={coverage.isPartial ? powerScopeLabel : 'среднее значение агрегированной линии'} />
-            <SummaryItem label="Минимальная мощность" value={`${formatNumber(powerStats.minKw)} кВт`} note="минимум в выбранном периоде" />
-            <SummaryItem label="Максимальная мощность" value={`${formatNumber(powerStats.maxKw)} кВт`} note="максимум в выбранном периоде" />
-            <SummaryItem label="Коэффициент загрузки" value={formatPercent(powerStats.loadFactor)} note="средняя мощность / максимум периода" />
-            <SummaryItem label="Среднее напряжение" value={`${formatNumber(summary?.avg_voltage_v)} В`} note="по доступным фазам счетчиков" />
-            <SummaryItem label="Средняя частота" value={`${formatNumber(summary?.avg_frequency_hz, 2)} Гц`} note="из `frequency_hz_avg`" />
+            <SummaryItem label={coverage.isPartial ? 'Средняя доступная мощность' : 'Средняя мощность'} value={`${formatNumber(powerStats.avgKw)} кВт`} />
+            <SummaryItem label="Минимальная мощность" value={`${formatNumber(powerStats.minKw)} кВт`} />
+            <SummaryItem label="Максимальная мощность" value={`${formatNumber(powerStats.maxKw)} кВт`} />
+            <SummaryItem label="Коэффициент загрузки" value={formatPercent(powerStats.loadFactor)} />
+            <SummaryItem label="Среднее напряжение" value={`${formatNumber(summary?.avg_voltage_v)} В`} />
+            <SummaryItem label="Средняя частота" value={`${formatNumber(summary?.avg_frequency_hz, 2)} Гц`} />
             <SummaryItem label="Самый энергоемкий счетчик" value={rankedDevices[0] ? getDeviceLabel(rankedDevices[0]) : 'нет данных'} note={`${formatNumber(rankedDevices[0]?.energy_kwh, 0)} кВт·ч`} />
             <SummaryItem label="Диапазон выборки" value={formatDateTime(summary?.date_from)} note={`до ${formatDateTime(summary?.date_to)}`} />
-            <SummaryItem label="Строк измерений" value={formatNumber(summary?.points, 0)} note="агрегированные записи счетчиков" />
+            <SummaryItem label="Строк измерений" value={formatNumber(summary?.points, 0)} />
           </div>
         </article>
       </section>
@@ -216,5 +203,5 @@ export default function DashboardOverviewPage() {
 }
 
 function SummaryItem({ label, value, note }) {
-  return <div className="energy-summary-item"><span className="energy-summary-item__label">{label}</span><strong className="energy-summary-item__value">{value}</strong><span className="energy-summary-item__note">{note}</span></div>
+  return <div className="energy-summary-item"><span className="energy-summary-item__label">{label}</span><strong className="energy-summary-item__value">{value}</strong>{note && <span className="energy-summary-item__note">{note}</span>}</div>
 }

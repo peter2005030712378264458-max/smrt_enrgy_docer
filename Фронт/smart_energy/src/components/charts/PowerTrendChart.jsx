@@ -37,7 +37,7 @@ export default function PowerTrendChart({ points, granularity }) {
   const partial = values.some(point => point.isPartial)
   const data = values.map(point => ({ ...point, actual: point.kw, average: point.kw === null ? null : average }))
 
-  if (!known.length) return <div className="energy-chart-empty" role="status">Нет данных активной мощности для выбранных фильтров</div>
+  if (!known.length) return <div className="energy-chart-empty" role="status">Нет данных о мощности</div>
 
   return (
     <div className="energy-rechart" role="img" aria-label="График доступной и средней активной мощности в киловаттах, время московское">

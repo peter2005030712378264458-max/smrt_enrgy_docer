@@ -83,32 +83,20 @@
 }
 
 .energy-brand__mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 16px;
-  background: linear-gradient(145deg, rgba(77, 224, 197, 0.24), rgba(77, 224, 197, 0.06));
-  position: relative;
-  box-shadow: inset 0 0 0 1px rgba(77, 224, 197, 0.26), 0 10px 24px rgba(77, 224, 197, 0.12);
-}
-
-.energy-brand__mark::after {
-  content: '';
-  position: absolute;
-  inset: 11px;
-  border-radius: 11px;
-  background: linear-gradient(145deg, rgba(77, 224, 197, 0.96), rgba(77, 224, 197, 0.22));
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-radius: 13px;
 }
 
 .energy-brand__title {
   font-size: 1.05rem;
   font-weight: 800;
   letter-spacing: 0.02em;
-}
-
-.energy-brand__subtitle {
-  margin-top: 5px;
-  color: var(--energy-text-secondary);
-  font-size: 0.92rem;
 }
 
 .energy-nav {
@@ -121,14 +109,17 @@
   align-items: center;
   gap: 12px;
   padding: 14px 14px;
-  border: 1px solid transparent;
-  border-radius: 16px;
+  min-height: 54px;
+  border: 1px solid var(--energy-border);
+  border-radius: 14px;
   color: var(--energy-text-secondary);
-  background: transparent;
+  background: var(--energy-surface);
+  font-size: .94rem;
+  font-weight: 550;
+  line-height: 1.35;
   cursor: pointer;
   transition: 0.18s ease;
   text-align: left;
-  font: inherit;
   text-decoration: none;
 }
 
@@ -140,11 +131,14 @@
 .energy-nav__item.active {
   background: var(--accent-soft);
   color: var(--energy-text);
-  border-color: rgba(77, 224, 197, 0.16);
-  box-shadow: inset 3px 0 0 rgba(77, 224, 197, 0.92);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
+.energy-nav__item.active .energy-nav__icon { color: var(--accent-strong); }
+
 .energy-nav__icon {
+  flex: none;
   width: 20px;
   height: 20px;
   display: inline-flex;
@@ -163,26 +157,6 @@
   margin-top: auto;
   display: grid;
   gap: 16px;
-}
-
-.energy-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: 999px;
-  background: rgba(77, 224, 197, 0.08);
-  border: 1px solid rgba(77, 224, 197, 0.14);
-  color: var(--energy-text-secondary);
-  font-size: 0.92rem;
-}
-
-.energy-status-pill__dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  background: var(--energy-success);
-  box-shadow: 0 0 12px rgba(88, 231, 191, 0.72);
 }
 
 .energy-user-card {
@@ -211,6 +185,8 @@
 }
 
 .energy-user-card__meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: grid;
   text-align: left;
   gap: 4px;
@@ -228,6 +204,28 @@
   overflow: auto;
 }
 
+.energy-power-heading {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.energy-chart-count, .energy-help {
+  font-size: .85rem;
+  color: var(--energy-text-secondary);
+}
+
+.energy-help { margin: 12px 0; }
+.energy-help summary { cursor: pointer; width: fit-content; }
+.energy-help p { max-width: 72ch; line-height: 1.55; }
+.energy-quality-note {
+  width: fit-content;
+  margin-bottom: 14px;
+  padding: 7px 12px;
+  font-size: .86rem;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border-radius: 10px;
+}
+
 .energy-view {
   display: none;
   animation: energy-fade-in 0.22s ease;
@@ -235,6 +233,11 @@
 
 .energy-view.active {
   display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .energy-view { animation: none; }
+  .energy-nav__item { transition: none; }
 }
 
 @keyframes energy-fade-in {
@@ -956,15 +959,21 @@
   }
 }
 
+@media (min-width: 961px) {
+  .energy-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow-y: auto;
+  }
+}
+
 @media (max-width: 960px) {
   .energy-shell {
     grid-template-columns: 1fr;
   }
 
   .energy-sidebar {
-    position: sticky;
-    top: 0;
-    z-index: 20;
     padding-bottom: 16px;
   }
 
@@ -1011,9 +1020,12 @@
   .energy-kpi-grid { grid-template-columns: 1fr; }
   .energy-toolbar, .energy-control, .energy-control select, .energy-control input, .energy-control--wide select { width: 100%; min-width: 0; }
   .energy-chart-wrap { height: 330px; }
-  .energy-sidebar { padding: 14px 12px; }
+  .energy-sidebar { padding: 14px 12px; gap: 12px; }
   .energy-brand { padding: 4px; }
-  .energy-brand__subtitle { display: none; }
-  .energy-nav__item { justify-content: center; padding: 12px 8px; }
+  .energy-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .energy-nav__item { gap: 8px; padding: 8px 10px; min-height: 46px; }
+  .energy-nav__item:last-child:nth-child(odd) { grid-column: span 2; }
+  .energy-sidebar__footer { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+  .energy-user-card { padding: 8px; gap: 8px; }
   .energy-nav__item > span:last-child { font-size: 0.78rem; }
 }

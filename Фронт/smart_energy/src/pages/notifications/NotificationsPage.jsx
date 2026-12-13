@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
-import { ROUTES } from '../../app/routes.js'
 import { notificationsRequest, previewNotifications } from '../../features/notifications/api/notificationsApi.js'
 import { formatDateTime, formatNumber } from '../dashboard/dashboardUtils.js'
-import ThemeToggle from '../../shared/theme/ThemeToggle.jsx'
 import ConsumptionCurve from './ConsumptionCurve.jsx'
 import { DEFAULT_RULE, moscowDay, percentage, ruleErrors } from './curveUtils.js'
 import './notifications.css'
@@ -151,15 +148,14 @@ export default function NotificationsPage() {
     } catch (e) { setError(e.message) } finally { setSaving(false) }
   }
 
-  return <main className="notifications-page">
-    <header className="notifications-header"><div><Link to={ROUTES.dashboard}>← Дашборд</Link><h1>Уведомления</h1><p>Почасовая кривая потребления и настраиваемые отклонения</p></div><ThemeToggle /></header>
+  return <section className="energy-view active notifications-page">
+    <header className="energy-topbar"><h1>Уведомления</h1></header>
     {error && <div className="notifications-message error" role="alert">{error}</div>}
     {notice && <div className="notifications-message" role="status">{notice}</div>}
     {!draft ? <p role="status">Загрузка настроек…</p> : <>
       <section className="notifications-card">
         <h2>Данные и база сравнения</h2>
         {settings.legacy_rule && <p className="notifications-message">Пока сохранено прежнее суточное правило. Настройте кривую и нажмите «Сохранить правило», чтобы применять её в фоне.</p>}
-        <p>Каждый час сравнивается с тем же часом выбранных прошлых дней. N — число дней для кривой; процентный порог — чувствительность уведомлений.</p>
         <form onSubmit={save} onKeyDown={event => {
           if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
             event.preventDefault()
@@ -173,7 +169,6 @@ export default function NotificationsPage() {
             <div className="notifications-actions"><button type="button" onClick={() => changeRule('meters', [...new Set([...draft.baseline.meters, ...meters.filter(m => m.sensor_name.toLowerCase().includes(meterSearch.toLowerCase())).map(m => m.sensor_name)])])}>Выбрать найденные</button><button type="button" onClick={() => changeRule('meters', [])}>Очистить выбор</button></div>
             <div className="notification-meter-options">{meters.filter(m => m.sensor_name.toLowerCase().includes(meterSearch.toLowerCase())).map(m => <label key={m.sensor_name}><input type="checkbox" checked={draft.baseline.meters.includes(m.sensor_name)} onChange={e => changeRule('meters', e.target.checked ? [...draft.baseline.meters, m.sensor_name] : draft.baseline.meters.filter(name => name !== m.sensor_name))} />{m.sensor_name}<small>{m.model}</small></label>)}</div>
             {!meters.length && <p>Справочник загружается или недоступен. Устройства автоматически не выбираются.</p>}
-            <p>Выбирайте нужные счётчики. Потеря устройства не удаляет его из сохранённой группы.</p>
           </fieldset>}
           <div className="notifications-controls">
             <label>Режим проверки<select value={draft.baseline.mode} onChange={e => changeRule('mode', e.target.value)}>
@@ -202,9 +197,11 @@ export default function NotificationsPage() {
             <label>Порог отклонения, %<input type="number" required min="0.01" max="10000" step="0.01" value={draft.threshold_percent} onChange={e => { invalidate(); setDraft({ ...draft, threshold_percent: e.target.value }) }} /></label>
             <label>Минимальное отклонение, кВт·ч<input type="number" required min="0" max="1000000000" step="any" value={draft.baseline.absolute_threshold} onChange={e => changeRule('absolute_threshold', e.target.value)} /></label>
           </div>
-          <p>Рабочие дни — пн–пт, выходные — сб–вс. Праздники отдельным календарём пока не учитываются. Сам анализируемый день и последующие даты в обучение не входят.</p>
-          {draft.baseline.method === 'linear' && <p>Для тренда нужно минимум два подходящих значения на час. Прогноз строится по фактическим датам, без включения проверяемого дня.</p>}
-          {draft.baseline.mode === 'live' && <p>Проверяются только завершённые часы по Москве. Источник читается без записи агрегатов; обновление данных — до пяти минут. Незавершённый час не вызывает тревогу.</p>}
+          <details className="energy-help"><summary>Как строится сравнение</summary>
+            <p>Рабочие дни — пн–пт, выходные — сб–вс. Праздники отдельным календарём пока не учитываются. Сам анализируемый день и последующие даты в обучение не входят.</p>
+            {draft.baseline.method === 'linear' && <p>Для тренда нужно минимум два подходящих значения на час. Прогноз строится по фактическим датам, без включения проверяемого дня.</p>}
+          </details>
+          {draft.baseline.mode === 'live' && <p>Учитываются завершённые часы по Москве. Обновление занимает до пяти минут.</p>}
           <div className="notifications-actions">
             <button type="button" disabled={previewing} onClick={() => calculate(day, draft)}>{previewing ? 'Получение данных…' : 'Рассчитать и показать'}</button>
           </div>
@@ -226,10 +223,10 @@ export default function NotificationsPage() {
               {' '}Порог полноты не пройден или нет сопоставимой истории; письма об отклонении по этим точкам не отправляются.
             </p>}
             {preview.warning && <p className="notifications-message" role="status">{preview.warning}</p>}
-            {preview.data_mode === 'available' && <p>Факт и кривая относятся к одному подмножеству счётчиков для каждого часа. Сумма по доступным часам не является полной энергией суток. Время относится к чтению источника; ранее сохранённые агрегаты могут иметь другой снимок данных.</p>}
+            {preview.data_mode === 'available' && <p>За каждый час сравниваются одни и те же счётчики. Сумма за доступные часы может быть неполной.</p>}
             {/* Передаём почасовые точки в отдельный компонент графика. */}
             <ConsumptionCurve points={preview.curve} />
-            <p>{preview.explanation} Пропуски остаются пропусками; измеренный ноль отображается как ноль. Получено: {formatDateTime(preview.as_of)}.</p>
+            <p>{preview.explanation} Получено: {formatDateTime(preview.as_of)}.</p>
             <details><summary>Почасовые данные и отклонения</summary><div className="notifications-table"><table>
               <thead><tr><th>Час</th><th>Факт, кВт·ч</th><th>Ожидается, кВт·ч</th><th>Отклонение</th><th>Дней</th><th>Результат</th>{preview.data_mode === 'available' && <><th>Доступно по группе, кВт·ч</th><th>Состав и покрытие</th></>}</tr></thead>
               <tbody>{preview.curve.map(point => <tr key={point.hour} className={point.anomaly ? 'notification-anomaly' : ''}>
@@ -283,5 +280,5 @@ export default function NotificationsPage() {
       {!reports.results.length && <p>Отчётов пока нет. Данные и график доступны выше без включения писем.</p>}
       <div className="notifications-pagination"><button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>Назад</button><span>Страница {page} · Всего: {reports.count}</span><button type="button" disabled={page * reports.page_size >= reports.count} onClick={() => setPage(page + 1)}>Далее</button></div>
     </section>
-  </main>
+  </section>
 }

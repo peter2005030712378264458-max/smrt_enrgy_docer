@@ -175,8 +175,8 @@ function AnalyticsResult({ result, context }) {
           <article className="energy-panel" key={periodStats.key}>
             <div className="energy-panel__head compact"><div><h2>{index === 0 ? 'Первый период' : 'Второй период'}</h2><p>{formatDateLabel(periodStats.date_from)} - {formatDateLabel(periodStats.date_to)}</p></div></div>
             <div className="energy-summary-list">
-              <SummaryItem label="Средняя мощность" value={`${formatNumber(periodStats.mean_kw, 2)} кВт`} note="часовые агрегаты выбранной выборки" />
-              <SummaryItem label="Энергия за период" value={`${formatNumber(periodStats.total_energy_kwh, 0)} кВт·ч`} note="сумма часовых значений" />
+              <SummaryItem label="Средняя мощность" value={`${formatNumber(periodStats.mean_kw, 2)} кВт`} />
+              <SummaryItem label="Энергия за период" value={`${formatNumber(periodStats.total_energy_kwh, 0)} кВт·ч`} />
               <SummaryItem label="Наблюдения" value={formatNumber(periodStats.observations, 0)} note={`исходных точек: ${formatNumber(periodStats.source_points, 0)}`} />
               <SummaryItem label="Стандартное отклонение" value={`${formatNumber(periodStats.stddev_kw, 2)} кВт`} note={`фактически: ${formatDateTime(periodStats.actual_from)} - ${formatDateTime(periodStats.actual_to)}`} />
             </div>

@@ -9,9 +9,7 @@
 .availability-heading, .availability-meta, .availability-filters, .availability-pagination, .availability-pagination > div { display: flex; align-items: center; gap: 12px; }
 .availability-heading, .availability-pagination { justify-content: space-between; }
 .availability-heading h2 { margin: 4px 0 8px; font-size: 23px; }
-.availability-heading p, .availability-note, .availability-meta, .availability-pagination { font-size: 12px; line-height: 1.6; opacity: .8; }
-.availability-heading p { margin: 0; }
-.availability-eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; opacity: .7; }
+.availability-meta, .availability-pagination { font-size: 12px; line-height: 1.6; opacity: .8; }
 .availability-segments { display: inline-flex; padding: 4px; border: 1px solid rgba(130, 154, 177, .25); border-radius: 12px; background: rgba(130, 154, 177, .06); flex-shrink: 0; }
 .availability-panel button { cursor: pointer; color: inherit; font: inherit; }
 .availability-segments button { background: transparent; border: 0; padding: 9px 12px; border-radius: 8px; font-size: 12px; white-space: nowrap; }
@@ -55,10 +53,8 @@
 @keyframes availability-spin { to { transform: rotate(360deg); } }
 .availability-panel .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (prefers-reduced-motion: reduce) { .availability-spinner { animation: none; } }
-@media (max-width: 960px) {
-  /* The full mobile navigation otherwise covers the report controls on scroll. */
-  .energy-dashboard:has(.availability-panel) .energy-sidebar { position: static; }
-}
+.availability-reason summary { cursor: pointer; font-size: 12px; }
+.availability-reason summary::marker { color: var(--energy-text-muted); }
 @media (max-width: 760px) {
   .availability-panel { padding: 16px; }
   .availability-heading { align-items: flex-start; flex-direction: column; }

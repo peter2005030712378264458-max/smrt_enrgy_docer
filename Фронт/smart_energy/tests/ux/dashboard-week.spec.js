@@ -36,7 +36,7 @@ for (const scenario of [
   await expect(page.getByTestId('power-point')).toHaveCount(scenario.known.length)
   for (const dot of await page.getByTestId('power-point').all()) await expect(dot).toBeVisible()
   if (scenario.known.length) await expect(page.getByText('Энергия по доступным данным', { exact: true })).toBeVisible()
-  await expect(page.getByText(`Позиций периода: 7 · с мощностью: ${scenario.known.length}`, { exact: true })).toBeVisible()
+  await expect(page.getByText(`Точек с данными · ${scenario.known.length} из 7`, { exact: true })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Дата', exact: true })).toHaveValue('2026-11-04')
   if (scenario.name === 'isolated zero') {
     await page.getByTestId('power-point').last().hover()

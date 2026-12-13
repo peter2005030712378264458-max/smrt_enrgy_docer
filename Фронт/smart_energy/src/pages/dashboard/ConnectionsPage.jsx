@@ -23,7 +23,7 @@ export default function ConnectionsPage() {
   return (
     <section className="energy-view active">
       <header className="energy-topbar">
-        <div><h1>Связи счетчика</h1><p>Помещения, связанные с выбранным счетчиком через справочники базы данных.</p></div>
+        <div><h1>Связи счетчика</h1></div>
         <div className="energy-toolbar">
           <label className="energy-control energy-control--wide">
             <span>Счетчик</span>
@@ -36,7 +36,7 @@ export default function ConnectionsPage() {
       </header>
 
       {selectedDataName === 'all' ? (
-        <section className="energy-panel"><div className="energy-panel__head compact"><div><h2>Выберите счетчик</h2><p>После выбора появятся связанные помещения из базы.</p></div></div></section>
+        <section className="energy-panel"><div className="energy-panel__head compact"><div><h2>Выберите счетчик</h2></div></div></section>
       ) : !current ? <p role="status">Загружаем связи…</p> : current.error ? <p role="alert">{current.error.message}</p> : (
         <section className="energy-content-grid">
           <article className="energy-panel">

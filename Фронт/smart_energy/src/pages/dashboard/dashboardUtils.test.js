@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPowerSeries, buildPowerStats, buildSummaryFromTimeseries, buildDashboardParams } from './dashboardUtils.js'
+import { energyRows, buildPowerSeries, buildPowerStats, buildSummaryFromTimeseries, buildDashboardParams } from './dashboardUtils.js'
 
 const at = hour => `2026-10-15T${String(hour).padStart(2, '0')}:00:00+03:00`
 
@@ -120,4 +120,17 @@ test('fallback uses only consistent meter counts within the selected range', () 
   for (const counts of [[], [undefined], [1, undefined], [1, 2], [-1], [1.5], [null]]) {
     assert.equal(count(...counts), null)
   }
+})
+
+test('energy rows prefer full energy, retain real zero and omit missing readings', () => {
+  const rows = energyRows([
+    { energy_kwh: 0, available_energy_kwh: 42 },
+    { energy_kwh: 12, available_energy_kwh: 1 },
+    { energy_kwh: null, available_energy_kwh: '2.25' },
+    { energy_kwh: null, available_energy_kwh: 0 },
+    { energy_kwh: null, available_energy_kwh: null },
+    {},
+  ])
+  assert.deepEqual(rows.map(row => [row.displayEnergy, row.partialEnergy]),
+    [[0, false], [12, false], [2.25, true], [0, true]])
 })

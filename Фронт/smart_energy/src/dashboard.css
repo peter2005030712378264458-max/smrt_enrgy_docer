@@ -209,6 +209,16 @@
   align-items: center;
 }
 
+.energy-partial {
+  display: inline-block;
+  margin-inline-start: .4em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: .78rem;
+  color: var(--energy-text-secondary);
+  background: var(--accent-soft);
+}
+
 .energy-chart-count, .energy-help {
   font-size: .85rem;
   color: var(--energy-text-secondary);

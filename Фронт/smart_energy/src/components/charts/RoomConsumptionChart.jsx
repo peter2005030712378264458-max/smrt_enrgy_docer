@@ -1,10 +1,11 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
 export default function RoomConsumptionChart({ rooms }) {
-  const data = rooms
-    .filter((room) => room.energy_kwh !== null && room.energy_kwh !== undefined)
-    .map((room) => ({ room: String(room.room || 'Без названия'), energy: Number(room.energy_kwh) }))
-    .filter((room) => Number.isFinite(room.energy))
+  const data = rooms.map(room => ({
+    room: String(room.room || 'Без названия') + (room.partialEnergy ? ' *' : ''),
+    energy: room.displayEnergy,
+    partial: room.partialEnergy,
+  }))
 
   if (!data.length) return <div className="energy-chart-empty" role="status">Нет данных по помещениям</div>
 
@@ -15,7 +16,7 @@ export default function RoomConsumptionChart({ rooms }) {
           <CartesianGrid stroke="var(--chart-grid)" horizontal={false} />
           <XAxis type="number" unit=" кВт·ч" stroke="var(--chart-axis)" />
           <YAxis type="category" dataKey="room" width={110} stroke="var(--chart-axis)" tick={{ fontSize: 12 }} />
-          <Tooltip formatter={(value) => [`${Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} кВт·ч`, 'Энергия']} contentStyle={{ background: 'var(--surface-elevated)', border: '1px solid var(--border)', borderRadius: 12 }} />
+          <Tooltip formatter={(value, name, item) => [`${Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} кВт·ч`, item.payload.partial ? 'Энергия по доступным данным' : name]} contentStyle={{ background: 'var(--surface-elevated)', border: '1px solid var(--border)', borderRadius: 12 }} />
           <Bar dataKey="energy" name="Энергия" fill="var(--chart-primary)" radius={[0, 7, 7, 0]} maxBarSize={28} />
         </BarChart>
       </ResponsiveContainer>

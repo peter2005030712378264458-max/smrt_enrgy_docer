@@ -7,6 +7,7 @@ import RoomConsumptionChart from '../../components/charts/RoomConsumptionChart.j
 import DeviceCompletenessCalendar from './DeviceCompletenessCalendar.jsx'
 import {
   buildPowerStats,
+  energyRows,
   buildSummaryFromTimeseries,
   PERIOD_OPTIONS,
   formatDateLabel,
@@ -45,8 +46,8 @@ export default function DashboardOverviewPage() {
     Promise.allSettled([
       getDashboardSummary(queryParams, signal),
       getDashboardTimeseries({ ...queryParams, metric: 'active_power_w_avg' }, signal),
-      getTopDevices(queryParams, signal),
-      getRoomLoads(queryParams, signal),
+      getTopDevices({ ...queryParams, energy_mode: 'auto' }, signal),
+      getRoomLoads({ ...queryParams, energy_mode: 'auto' }, signal),
     ]).then(([summary, series, top, rooms]) => {
       if (signal.aborted) return
       const points = series.value?.points ?? []
@@ -69,7 +70,9 @@ export default function DashboardOverviewPage() {
   const current = result?.queryParams === queryParams ? result : null
   const { summary, timeseries = [], topDevices = [], roomLoads = [], failures = {} } = current ?? {}
   const powerStats = buildPowerStats(timeseries, summary)
-  const rankedDevices = topDevices.filter(device => device.energy_kwh !== null && device.energy_kwh !== undefined)
+  const rankedDevices = energyRows(topDevices).slice(0, 6)
+  const rooms = energyRows(roomLoads)
+  const leader = rankedDevices[0]
   const coverage = powerStats.coverage
   const availableMetersLabel = coverage.minAvailableMeters === coverage.maxAvailableMeters
     ? formatNumber(coverage.minAvailableMeters, 0)
@@ -165,10 +168,17 @@ export default function DashboardOverviewPage() {
         <article className="energy-panel">
           <div className="energy-panel__head compact"><h2>Топ счётчиков по энергии</h2></div>
           <div className="energy-event-list">
-            {failures.top ? <div role="alert">Не удалось загрузить рейтинг счётчиков</div> : rankedDevices.length ? rankedDevices.slice(0, 6).map((device, index) => (
+            {failures.top ? <div role="alert">Не удалось загрузить рейтинг счётчиков</div> : rankedDevices.length ? rankedDevices.map((device, index) => (
               <article className="energy-event-item" key={device.data_name}>
                 <div className="energy-event-item__time">#{index + 1}</div>
-                <div className="energy-event-item__body"><div className="energy-event-item__title">{getDeviceLabel(device)}</div><div className="energy-event-item__text">{formatNumber(device.energy_kwh, 0)} кВт·ч · максимум {formatNumber(device.max_power_kw)} кВт</div></div>
+                <div className="energy-event-item__body">
+                  <div className="energy-event-item__title">{getDeviceLabel(device)}</div>
+                  <div className="energy-event-item__text">
+                    {formatNumber(device.displayEnergy, 2)} кВт·ч
+                    {device.partialEnergy && <span className="energy-partial">по доступным данным</span>}
+                    {device.max_power_kw != null && <> · максимум {formatNumber(device.max_power_kw)} кВт</>}
+                  </div>
+                </div>
               </article>
             )) : <div className="energy-list-empty" role="status">Нет данных об энергии</div>}
           </div>
@@ -180,8 +190,11 @@ export default function DashboardOverviewPage() {
 
       <section className="energy-content-grid energy-content-grid--secondary">
         <article className="energy-panel">
-          <div className="energy-panel__head compact"><h2>Потребление по помещениям</h2></div>
-          {failures.rooms ? <div role="alert">Не удалось загрузить потребление по помещениям</div> : <RoomConsumptionChart rooms={roomLoads} />}
+          <div className="energy-panel__head compact energy-power-heading">
+            <h2>Потребление по помещениям</h2>
+            {rooms.some(room => room.partialEnergy) && <span className="energy-partial">* По доступным данным</span>}
+          </div>
+          {failures.rooms ? <div role="alert">Не удалось загрузить потребление по помещениям</div> : <RoomConsumptionChart rooms={rooms} />}
         </article>
         <article className="energy-panel">
           <div className="energy-panel__head compact"><h2>Краткая сводка</h2></div>
@@ -192,7 +205,8 @@ export default function DashboardOverviewPage() {
             <SummaryItem label="Коэффициент загрузки" value={formatPercent(powerStats.loadFactor)} />
             <SummaryItem label="Среднее напряжение" value={`${formatNumber(summary?.avg_voltage_v)} В`} />
             <SummaryItem label="Средняя частота" value={`${formatNumber(summary?.avg_frequency_hz, 2)} Гц`} />
-            <SummaryItem label="Самый энергоемкий счетчик" value={rankedDevices[0] ? getDeviceLabel(rankedDevices[0]) : 'нет данных'} note={`${formatNumber(rankedDevices[0]?.energy_kwh, 0)} кВт·ч`} />
+            <SummaryItem label="Лидер по потреблению" value={leader ? getDeviceLabel(leader) : '—'}
+              note={leader && `${formatNumber(leader.displayEnergy, 2)} кВт·ч${leader.partialEnergy ? ' · по доступным данным' : ''}`} />
             <SummaryItem label="Диапазон выборки" value={formatDateTime(summary?.date_from)} note={`до ${formatDateTime(summary?.date_to)}`} />
             <SummaryItem label="Строк измерений" value={formatNumber(summary?.points, 0)} />
           </div>

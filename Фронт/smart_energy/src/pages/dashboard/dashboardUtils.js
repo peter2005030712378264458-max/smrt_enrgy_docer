@@ -190,6 +190,14 @@ function knownNumber(value) {
   return Number.isFinite(number) ? number : null
 }
 
+export function energyRows(rows) {
+  return rows.flatMap(row => {
+    const full = knownNumber(row.energy_kwh)
+    const displayEnergy = full ?? knownNumber(row.available_energy_kwh)
+    return displayEnergy === null ? [] : [{ ...row, displayEnergy, partialEnergy: full === null }]
+  })
+}
+
 export function buildPowerSeries(points) {
   return points.filter(point => point.timestamp && Number.isFinite(Date.parse(point.timestamp)))
     .map(point => {

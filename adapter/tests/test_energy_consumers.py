@@ -170,6 +170,63 @@ def check_available_energy(q, fixture):
             assert len(points) == 24 and points[0]['available_energy_kwh'] is None
             assert sum(p['available_energy_kwh'] for p in points if p['available_energy_kwh'] is not None) == 47
             assert all(p['energy_kwh'] is None for p in points)
+            auto = SimpleNamespace(query_params={**request.query_params, 'energy_mode': 'auto'})
+            metadata = 'WITH breakers AS (SELECT NULL::text data_name, NULL::text room WHERE FALSE)'
+            with patch.object(q, '_with_metadata', return_value=metadata), patch.object(q, '_device_labels', return_value={}):
+                meter, = q.get_top_devices(auto)
+                room, = q.get_room_loads(auto)
+                assert meter['energy_kwh'] is None and room['energy_kwh'] is None
+                assert room['is_unallocated']
+                assert meter['available_energy_kwh'] == room['available_energy_kwh'] == 47
+
+
+def check_dashboard_energy_fallback(q, fixture):
+    from django.test import override_settings
+    from rest_framework.test import APIRequestFactory, force_authenticate
+    from apps.consumption.dashboard_views import DashboardTopDevicesView, DashboardRoomLoadsView
+
+    with psycopg.connect(fixture.target_dsn) as conn:
+        conn.execute("""
+            TRUNCATE student_schema.electricity_sensor_readings_hourly;
+            INSERT INTO student_schema.electricity_sensor_readings_hourly
+                (sensor_name, bucket_start, points_count, active_power_w_avg_count,
+                 active_power_w_avg, energy_kwh, available_energy_kwh)
+            SELECT name, '2026-10-15 00:00+03'::timestamptz + h * interval '1 hour',
+                   1, 1, amount * 1000, amount, amount
+            FROM (VALUES ('A',1), ('B',2), ('C',0), ('D',NULL)) m(name,amount)
+            CROSS JOIN generate_series(0,23) h WHERE name <> 'B' OR h < 23
+        """)
+    metadata = """WITH breakers(data_name,room) AS (
+        VALUES ('A','Shared'),('B','Shared'),('B','Second'),('C','Zero'),('D','Unknown'))"""
+    params = {'from': '2026-10-15T00:00:00+03:00', 'to': '2026-10-15T23:59:59+03:00',
+              'energy_mode': 'auto'}
+
+    def fetch(view):
+        request = APIRequestFactory().get('/', params)
+        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+        response = view.as_view()(request)
+        assert response.status_code == 200, response.data
+        return response.data
+
+    for stored in (True, False):
+        with override_settings(ENERGY_USE_STORED_ENERGY=stored), patch.object(q, '_matching_data_names', return_value=None), \
+                patch.object(q, '_with_metadata', return_value=metadata), patch.object(q, '_device_labels', return_value={}):
+            top = fetch(DashboardTopDevicesView)
+            assert [(r['data_name'], r['energy_kwh'], r['available_energy_kwh']) for r in top] == [
+                ('B', None, 46), ('A', 24, 24), ('C', 0, 0)], top
+            request = SimpleNamespace(query_params=params)
+            assert q.get_top_devices(request, limit=1) == top[:1]
+            rooms = fetch(DashboardRoomLoadsView)
+            assert [(r['room'], r['energy_kwh'], r['available_energy_kwh']) for r in rooms] == [
+                ('Shared', None, 47), ('Second', None, 23), ('Zero', 0, 0)], rooms
+            other = q.get_room_loads(request, limit=1)[0]
+            assert other['is_other'] and other['energy_kwh'] is None
+            assert other['available_energy_kwh'] == q.get_summary(request)['available_energy_kwh'] == 70
+            unbounded = SimpleNamespace(query_params={'energy_mode': 'auto'})
+            assert q.get_top_devices(unbounded) == top
+            assert q.get_room_loads(unbounded) == rooms
+            legacy = SimpleNamespace(query_params={})
+            assert all('available_energy_kwh' not in row for row in q.get_top_devices(legacy) + q.get_room_loads(legacy))
 
 
 def check_seven_daily_positions(q, fixture):
@@ -446,6 +503,7 @@ def main():
     check_available_energy(q, fixture)
     check_seven_daily_positions(q, fixture)
     check_missing_hourly_row(q, fixture, settings)
+    check_dashboard_energy_fallback(q, fixture)
     print('Consumer SQL checks passed: numeric weights, both energy modes, available data, seven Moscow dates and isolated zero.')
 
 

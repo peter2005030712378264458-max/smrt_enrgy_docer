@@ -809,6 +809,56 @@ def get_timeseries(request):
     return {"metric": metric, "granularity": granularity, "points": rows}
 
 
+def _meter_energy_rows(request, data_names, *, top_limit=None):
+    """Rank the same value the dashboard displays, before applying the top limit."""
+    where_sql, params = _aggregate_where_sql(data_names, request)
+    auto = request.query_params.get("energy_mode") == "auto"
+    energy = _hourly_energy_sql()
+    available = ""
+    bounds = []
+    if auto:
+        # One row per meter/hour. Check missing rows as well as NULL readings.
+        # With open bounds use the entire filtered range, not each meter's lifetime.
+        start = "MIN(MIN(a.bucket_start)) OVER ()"
+        end = "MAX(MAX(a.bucket_start)) OVER ()"
+        # Bind in SQL order (end minus start), before the WHERE parameters.
+        if date_to := _normalize_blank(request.query_params.get("to")):
+            end = _timeseries_boundary_expr("hour", "timestamp")
+            bounds.append(date_to)
+        if date_from := _normalize_blank(request.query_params.get("from")):
+            start = _timeseries_boundary_expr("hour", "timestamp")
+            bounds.append(date_from)
+        energy = f"CASE WHEN COUNT(*) = 1 + EXTRACT(EPOCH FROM ({end} - {start})) / 3600 THEN {energy} END"
+        available = "SUM(a.available_energy_kwh) AS available_energy_kwh,"
+
+    counts = "" if top_limit is not None else """
+        SUM(a.points_count) AS points_count,
+        SUM(a.active_power_w_avg_count) AS power_samples_count,"""
+    query = f"""
+        SELECT a.sensor_name::text AS data_name,
+               {counts}
+               {energy} AS energy_kwh,
+               {available}
+               {_weighted_avg_sql("active_power_w_avg", "a")} / 1000.0 AS avg_power_kw,
+               MAX(a.active_power_w_max) / 1000.0 AS max_power_kw
+        FROM {_hourly_table()} a
+        {where_sql}
+        GROUP BY a.sensor_name
+    """
+    values = [*bounds, *params]
+    if top_limit is not None:
+        if auto:
+            query = f"""SELECT * FROM ({query}) meters
+                        WHERE COALESCE(energy_kwh, available_energy_kwh) IS NOT NULL
+                        ORDER BY COALESCE(energy_kwh, available_energy_kwh) DESC, data_name"""
+        else:
+            query += " ORDER BY energy_kwh DESC NULLS LAST"
+        query += " LIMIT %s"
+        values.append(top_limit)
+    with dashboard_connection(_analytics_db_alias()) as connection:
+        return rows_to_dicts(connection.execute(query, values).fetchall())
+
+
 def get_top_devices(request, limit=10):
     with dashboard_connection(_metadata_db_alias()) as connection:
         data_names = _matching_data_names(connection, request)
@@ -816,24 +866,7 @@ def get_top_devices(request, limit=10):
     if data_names is not None and not data_names:
         return []
 
-    where_sql, params = _aggregate_where_sql(data_names, request)
-    with dashboard_connection(_analytics_db_alias()) as connection:
-        power_rows = rows_to_dicts(
-            connection.execute(
-                f"""
-                SELECT a.sensor_name::text AS data_name,
-                       {_hourly_energy_sql()} AS energy_kwh,
-                       {_weighted_avg_sql("active_power_w_avg", "a")} / 1000.0 AS avg_power_kw,
-                       MAX(a.active_power_w_max) / 1000.0 AS max_power_kw
-                FROM {_hourly_table()} a
-                {where_sql}
-                GROUP BY a.sensor_name
-                ORDER BY energy_kwh DESC NULLS LAST
-                LIMIT %s
-                """,
-                [*params, limit],
-            ).fetchall()
-        )
+    power_rows = _meter_energy_rows(request, data_names, top_limit=limit)
 
     with dashboard_connection(_metadata_db_alias()) as connection:
         labels = _device_labels(connection, [row["data_name"] for row in power_rows])
@@ -990,9 +1023,12 @@ def _aggregate_room_load_rows(rows: list[dict], room: str, is_other: bool = Fals
     weighted_power_sum = (sum(float(row["avg_power_kw"]) * float(row['power_samples_count']) for row in rows)
                           if all(row.get("avg_power_kw") is not None and row.get('power_samples_count') is not None for row in rows) else None)
     max_power_values = [float(row["max_power_kw"]) for row in rows if row.get("max_power_kw") is not None]
+    available = [row['available_energy_kwh'] for row in rows if row.get('available_energy_kwh') is not None]
 
     return {
         "room": room,
+        **({"available_energy_kwh": sum(available) if available else None}
+           if any("available_energy_kwh" in row for row in rows) else {}),
         "is_unallocated": False,
         "is_other": is_other,
         "devices_count": sum(row.get("devices_count") or 0 for row in rows),
@@ -1056,24 +1092,8 @@ def get_room_loads(request, limit=ROOM_LOADS_LIMIT):
     if not sensor_rooms:
         sensor_rooms = {}
 
-    where_sql, params = _aggregate_where_sql(data_names, request)
-    with dashboard_connection(_analytics_db_alias()) as connection:
-        power_rows = rows_to_dicts(
-            connection.execute(
-                f"""
-                SELECT a.sensor_name::text AS data_name,
-                       SUM(a.points_count) AS points_count,
-                       SUM(a.active_power_w_avg_count) AS power_samples_count,
-                       {_hourly_energy_sql()} AS energy_kwh,
-                       {_weighted_avg_sql("active_power_w_avg", "a")} / 1000.0 AS avg_power_kw,
-                       MAX(a.active_power_w_max) / 1000.0 AS max_power_kw
-                FROM {_hourly_table()} a
-                {where_sql}
-                GROUP BY a.sensor_name
-                """,
-                params,
-            ).fetchall()
-        )
+    auto = request.query_params.get("energy_mode") == "auto"
+    power_rows = _meter_energy_rows(request, data_names)
 
     rooms: dict[str, dict] = {}
     unallocated_room = "Не распределено"
@@ -1088,6 +1108,7 @@ def get_room_loads(request, limit=ROOM_LOADS_LIMIT):
         max_power_kw = row.get("max_power_kw")
         max_power_kw = float(max_power_kw) / room_count if max_power_kw is not None else None
 
+        available = row.get("available_energy_kwh")
         for room in target_rooms:
             room_bucket = rooms.setdefault(
                 room,
@@ -1098,6 +1119,7 @@ def get_room_loads(request, limit=ROOM_LOADS_LIMIT):
                     "points_count": 0,
                     "power_samples_count": 0,
                     "energy_kwh": 0,
+                    "available_energy_kwh": None,
                     "weighted_power_sum": 0,
                     "max_power_kw": None,
                 },
@@ -1105,6 +1127,8 @@ def get_room_loads(request, limit=ROOM_LOADS_LIMIT):
             room_bucket["devices"].add(row["data_name"])
             room_bucket["points_count"] += points_count
             room_bucket['power_samples_count'] += power_count
+            if available is not None:
+                room_bucket["available_energy_kwh"] = (room_bucket["available_energy_kwh"] or 0) + float(available) / room_count
             if energy_kwh is None or room_bucket['energy_kwh'] is None:
                 room_bucket['energy_kwh'] = None
             else:
@@ -1133,13 +1157,21 @@ def get_room_loads(request, limit=ROOM_LOADS_LIMIT):
                 "points_count": points_count,
                 "power_samples_count": power_count,
                 "energy_kwh": room_bucket["energy_kwh"],
+                **({"available_energy_kwh": room_bucket["available_energy_kwh"]} if auto else {}),
                 "avg_power_kw": (room_bucket["weighted_power_sum"] / power_count
                                  if power_count and room_bucket["weighted_power_sum"] is not None else None),
                 "max_power_kw": room_bucket["max_power_kw"],
             }
         )
 
-    rows = sorted(rows, key=lambda row: row["energy_kwh"] or 0, reverse=True)
+    if auto:
+        def displayed_energy(row):
+            return row["energy_kwh"] if row["energy_kwh"] is not None else row["available_energy_kwh"]
+
+        rows = [row for row in rows if displayed_energy(row) is not None]
+        rows.sort(key=displayed_energy, reverse=True)
+    else:
+        rows.sort(key=lambda row: row["energy_kwh"] or 0, reverse=True)
 
     if limit is None:
         return rows

@@ -84,7 +84,7 @@ For SQL, bind values as parameters and validate/quote dynamic identifiers using 
 | Frontend | `npx --no-install playwright test tests/ux/device-availability.spec.js tests/ux/dashboard-week.spec.js` | Availability filters/polling/stale responses, ordinary users, desktop/mobile, themes, and weekly chart regression |
 | Frontend | `npm run lint` and `npm run build` | Static checks and production build; manually verify affected screens |
 | Backend | `python manage.py test apps.consumption.tests apps.aggregation.tests apps.users` | Fast subset using `SimpleTestCase` with mocked external calls. Admin static asset tests require WhiteNoise. |
-| Backend | `python manage.py test apps.consumption apps.aggregation apps.users` | Includes ORM tests in `apps.consumption.test_saved_results`. Use isolated test PostgreSQL, available in the adapter test Compose suite below. |
+| Backend | `python manage.py test apps.consumption apps.aggregation apps.users` | Includes ORM tests in `apps.consumption.test_saved_results` (TestCase). The Compose entry point `adapter/tests/run_checks.py` also runs `apps.notifications` separately. Use isolated test PostgreSQL, available in the adapter test Compose suite below. |
 | Analytics | `python -m pytest` | Validation, period statistics, Z-table, health, stored energy and correlation matrices, including ties and missing hours |
 | Repository root | `python -m unittest discover -s adapter/tests -v` | Adapter unit tests; integration tests skip without `ADAPTER_TEST_ADMIN_DSN` |
 | Repository root | `docker compose -p smart-energy-adapter-tests -f adapter/tests/compose.yml run --build --rm tests` | Isolated PostgreSQL 13, adapter unit/integration tests, Django, analytics, and real SQL checks of energy consumers |

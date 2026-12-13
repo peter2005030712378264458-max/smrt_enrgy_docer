@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { aggregationRequest, getSourceTables } from '../../features/aggregation/api/aggregationApi.js'
 import { ROUTES } from '../../app/routes.js'
@@ -63,41 +63,66 @@ export default function AggregationPage() {
   const [replaceConfirmed, setReplaceConfirmed] = useState(false)
   const [repeatDraft, setRepeatDraft] = useState(null)
 
-  const refresh = useCallback(async () => {
-    const [nextProfiles, nextJobs, nextSchedule] = await Promise.all([
-      aggregationRequest('profiles'), aggregationRequest('jobs'), aggregationRequest('schedule'),
-    ])
-    setProfiles(nextProfiles)
-    setJobs(nextJobs)
-    setSchedule(nextSchedule)
-    if (nextSchedule.active_profile) {
-      setDayResults(await aggregationRequest('day-results?profile_id=' + encodeURIComponent(nextSchedule.active_profile.id)))
-    } else setDayResults([])
-  }, [])
+  const refresh = useRef(null)
 
   useEffect(() => {
     let alive = true
+    let timer
+    let running
+    let repeat = false
+
+    async function cycle() {
+      // Wait for every sibling even when one request fails early.
+      const results = await Promise.allSettled(['profiles', 'jobs', 'schedule'].map(path => aggregationRequest(path)))
+      if (!alive || repeat) return
+      const failed = results.find(result => result.status === 'rejected')
+      if (failed) throw failed.reason
+      const [nextProfiles, nextJobs, nextSchedule] = results.map(result => result.value)
+      const days = nextSchedule.active_profile
+        ? await aggregationRequest('day-results?profile_id=' + encodeURIComponent(nextSchedule.active_profile.id))
+        : []
+      if (!alive || repeat) return
+      setProfiles(nextProfiles)
+      setJobs(nextJobs)
+      setSchedule(nextSchedule)
+      setDayResults(days)
+    }
+
+    async function drain() {
+      do {
+        repeat = false
+        try { await cycle() } catch (e) { if (alive && !repeat) setError(e.message) }
+      } while (alive && repeat)
+      running = null
+      if (alive) timer = setTimeout(requestUpdate, 3000)
+    }
+
+    function requestUpdate() {
+      clearTimeout(timer)
+      if (running) repeat = true
+      else running = drain()
+      return running
+    }
+
     async function load() {
       try {
         const caps = await aggregationRequest('capabilities')
         if (!alive) return
         setCapabilities(caps)
         if (!caps.can_manage) return
+        refresh.current = requestUpdate
+        requestUpdate()
         const connections = await aggregationRequest('connections')
-        if (!alive) return
-        setAliases(connections)
-        await refresh()
+        if (alive) setAliases(connections)
       } catch (e) { if (alive) setError(e.message) }
     }
     load()
-    return () => { alive = false }
-  }, [refresh])
-
-  useEffect(() => {
-    if (!capabilities?.can_manage) return undefined
-    const timer = setInterval(() => refresh().catch((e) => setError(e.message)), 3000)
-    return () => clearInterval(timer)
-  }, [capabilities, refresh])
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      refresh.current = null
+    }
+  }, [])
 
   const inspectionJob = jobs.find((job) => job.id === inspectionId)
   const inspected = inspectionJob?.events.find((event) => event.event === 'inspection')
@@ -114,7 +139,7 @@ export default function AggregationPage() {
     setBusy(true)
     setError('')
     setNotice('')
-    try { await fn(); await refresh() } catch (e) { setError(e.message) } finally { setBusy(false) }
+    try { await fn(); await refresh.current?.() } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
 
   function changeProfile(key, value) {

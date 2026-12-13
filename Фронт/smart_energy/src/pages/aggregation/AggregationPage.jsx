@@ -25,8 +25,25 @@ const initialProfile = {
   directory_table: 'public.sensor_directory', directory_column: 'sensor_name', confirmed: false,
 }
 
+function useJobDetail(job, setError) {
+  const [detail, setDetail] = useState(null)
+  const id = job?.id
+  // Terminal jobs are immutable. Re-read only an open, unfinished journal on poll.
+  const revision = ['queued', 'running'].includes(job?.status) ? job : job?.status
+  useEffect(() => {
+    if (!id) return
+    let alive = true
+    aggregationRequest('jobs/' + id).then(
+      data => { if (alive) setDetail(data) },
+      error => { if (alive) setError(error.message) },
+    )
+    return () => { alive = false }
+  }, [id, revision, setError])
+  return detail?.id === id ? detail : null
+}
+
 function qualityWarnings(job) {
-  return (job?.events ?? []).flatMap((event) => (event.warnings ?? [])
+  return (job?.warnings ?? job?.events ?? []).flatMap((event) => (event.warnings ?? [])
     .map((message) => event.date ? `${event.date}: ${message}` : message))
 }
 
@@ -73,7 +90,7 @@ export default function AggregationPage() {
 
     async function cycle() {
       // Wait for every sibling even when one request fails early.
-      const results = await Promise.allSettled(['profiles', 'jobs', 'schedule'].map(path => aggregationRequest(path)))
+      const results = await Promise.allSettled(['profiles', 'jobs?compact=1', 'schedule'].map(path => aggregationRequest(path)))
       if (!alive || repeat) return
       const failed = results.find(result => result.status === 'rejected')
       if (failed) throw failed.reason
@@ -125,13 +142,14 @@ export default function AggregationPage() {
   }, [])
 
   const inspectionJob = jobs.find((job) => job.id === inspectionId)
-  const inspected = inspectionJob?.events.find((event) => event.event === 'inspection')
+  const detail = useJobDetail(jobs.find(job => job.id === focusedJob), setError)
+  const otherInspection = useJobDetail(inspectionJob?.status === 'succeeded' && inspectionId !== focusedJob ? inspectionJob : null, setError)
+  const inspected = (inspectionId === focusedJob ? detail : otherInspection)?.events.find((event) => event.event === 'inspection')
   const effectiveInspection = inspected ?? inspection
   const selected = profiles.find((item) => item.id === selectedId)
   const latestPreview = jobs.find((job) => job.kind === 'preview' &&
     job.profile_id === selectedId && job.date_from === from && job.date_to === to)
   const preview = latestPreview?.status === 'succeeded' ? latestPreview : null
-  const detail = jobs.find((job) => job.id === focusedJob) ?? jobs[0]
   const availability = mappingAvailability(profile.columns, effectiveInspection)
   const detailSchema = detail?.events.find(event => event.event === 'schema')
 
@@ -236,10 +254,7 @@ export default function AggregationPage() {
           setNotice('Подключение сохранено и выбрано. Выберите таблицу и настройте соответствия.')
         }} />}
         <section className="aggregation-card"><h2>Задания</h2><div className="aggregation-table-scroll"><table><thead><tr><th>Создано</th><th>Операция / период</th><th>Состояние</th><th>Результат</th></tr></thead><tbody>{jobs.map((job) => {
-          const days = job.events.filter((event) => event.event === 'day')
-          const skipped = job.events.filter(event => event.event === 'day_skipped')
-          const summary = job.events.findLast(event => event.event === 'summary')
-          return <tr key={job.id}><td><button className="aggregation-link" onClick={() => setFocusedJob(job.id)}>{formatDateTime(job.created_at)}</button></td><td>{KIND[job.kind]}<br />{job.date_from} {job.date_to && `→ ${job.date_to}`}</td><td>{job.status === 'succeeded' && qualityWarnings(job).length ? 'Готово с предупреждениями' : STATUS[job.status]}</td><td>{days.length || skipped.length ? `${summary?.completed_days ?? days.length} дн., пропущено ${summary?.skipped_days ?? skipped.length}` : job.error ?? '—'}</td></tr>
+          return <tr key={job.id}><td><button className="aggregation-link" onClick={() => setFocusedJob(job.id)}>{formatDateTime(job.created_at)}</button></td><td>{KIND[job.kind]}<br />{job.date_from} {job.date_to && `→ ${job.date_to}`}</td><td>{job.status === 'succeeded' && qualityWarnings(job).length ? 'Готово с предупреждениями' : STATUS[job.status]}</td><td>{job.completed_days || job.skipped_days ? `${job.completed_days} дн., пропущено ${job.skipped_days}` : job.error ?? '—'}</td></tr>
         })}</tbody></table></div>{!jobs.length && <p>Заданий пока нет.</p>}
           {detail && <div><h3>{KIND[detail.kind]} · {detail.id.slice(0, 8)}</h3>{detail.error && <p className="aggregation-message error">{detail.error}</p>}
             {detailSchema && <div className="aggregation-quality"><strong>Доступность столбцов на момент расчёта</strong><p>{detailSchema.available_metrics.map(metric => METRIC_LABELS[metric] ?? metric).join(', ') || 'Только число показаний'}</p>{(detailSchema.warnings ?? []).map(message => <p className="aggregation-message warning" key={message}>{message}</p>)}</div>}

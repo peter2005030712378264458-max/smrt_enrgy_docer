@@ -18,6 +18,7 @@ class AggregationAccessTests(SimpleTestCase):
         self.assertEqual(self.client.get('/api/aggregation/jobs/').status_code, 401)
         self.user()
         self.assertEqual(self.client.get('/api/aggregation/jobs/').status_code, 403)
+        self.assertEqual(self.client.get('/api/aggregation/jobs/?compact=1').status_code, 403)
         self.assertFalse(self.client.get('/api/aggregation/capabilities/').data['can_manage'])
 
     @patch('apps.aggregation.views.request_adapter')
@@ -27,6 +28,8 @@ class AggregationAccessTests(SimpleTestCase):
         response = self.client.post('/api/aggregation/jobs/', {'kind': 'preview', 'profile_id': 'p'}, format='json')
         self.assertEqual(response.status_code, 200)
         adapter.assert_called_once_with('POST', 'jobs', {'kind': 'preview', 'profile_id': 'p'})
+        self.client.get('/api/aggregation/jobs/?compact=1&extra=x')
+        self.assertEqual(adapter.call_args.args[1], 'jobs?compact=1')
 
     @patch('apps.aggregation.views.request_adapter')
     def test_proxy_restricts_paths_and_preserves_encoded_alias(self, adapter):

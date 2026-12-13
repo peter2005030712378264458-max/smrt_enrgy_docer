@@ -27,6 +27,8 @@ class AdapterView(APIView):
         
         if not re.fullmatch(pattern, operation):
             return Response({'detail': 'Неизвестная операция'}, status=404)
+        if request.method == 'GET' and operation == 'jobs' and request.query_params.get('compact') == '1':
+            operation += '?compact=1'
         if request.method == 'GET' and operation == 'tables':
             operation += '?' + urlencode({'connection': request.query_params.get('connection', '')})
         if request.method == 'GET' and operation == 'day-results':

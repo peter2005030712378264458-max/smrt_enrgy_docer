@@ -354,6 +354,21 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.store.job(preview['id'])['status'], 'succeeded')
         return controller.dispatch('POST', f"/profiles/{profile['id']}/activate", {})
 
+    def test_compact_list_preserves_summary_and_warning_order(self):
+        controller = self.controller()
+        self.store.query("INSERT INTO profiles(id, document) VALUES ('p','{}')")
+        job = self.store.enqueue('p', 'preview')
+        for event in [{'event': 'day'}, {'event': 'day_skipped', 'date': '2026-10-12', 'warnings': ['a']},
+                      {'event': 'summary', 'completed_days': 35, 'skipped_days': 2, 'warnings': ['b']}]:
+            self.store.event(job['id'], event)
+        compact, = controller.dispatch('GET', '/jobs?compact=1', {})
+        full, = controller.dispatch('GET', '/jobs', {})
+        self.assertNotIn('events', compact)
+        self.assertEqual(compact['id'], full['id'])
+        self.assertEqual((compact['completed_days'], compact['skipped_days']), (35, 2))
+        self.assertEqual([w['warnings'] for w in compact['warnings']], [['a'], ['b']])
+        self.assertEqual(controller.dispatch('GET', '/jobs/' + job['id'], {}), full)
+
     def test_control_workflow_preview_apply_activate_and_progress(self):
         controller = self.controller()
         with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.target_dsn}):

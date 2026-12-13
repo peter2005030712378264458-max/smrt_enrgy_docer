@@ -211,6 +211,21 @@ class Controller:
                     self.store.query(sql.SQL('UPDATE settings SET {}=%s WHERE id=1').format(sql.Identifier(key)), (value,))
                 return self.dispatch('GET', '/schedule', {})
         if method == 'GET' and route == ['jobs']:
+            if parse_qs(parts.query).get('compact') == ['1']:
+                return self.store.query("""
+                    SELECT id, profile_id, kind, status, date_from, date_to, created_at, error,
+                           COALESCE((summary->>'completed_days')::int, completed) AS completed_days,
+                           COALESCE((summary->>'skipped_days')::int, skipped) AS skipped_days,
+                           warnings
+                    FROM (SELECT * FROM jobs ORDER BY created_at DESC LIMIT 50) j
+                    CROSS JOIN LATERAL (
+                        SELECT count(*) FILTER (WHERE e->>'event'='day') AS completed,
+                               count(*) FILTER (WHERE e->>'event'='day_skipped') AS skipped,
+                               (array_agg(e ORDER BY n DESC) FILTER (WHERE e->>'event'='summary'))[1] AS summary,
+                               COALESCE(jsonb_agg(jsonb_build_object('date', e->'date', 'warnings', e->'warnings')
+                                   ORDER BY n) FILTER (WHERE jsonb_array_length(e->'warnings') > 0), '[]') AS warnings
+                        FROM jsonb_array_elements(j.events) WITH ORDINALITY AS log(e,n)
+                    ) totals ORDER BY created_at DESC""")
             return self.store.query('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 50')
         if method == 'GET' and route == ['day-results']:
             profile_id = parse_qs(parts.query).get('profile_id', [''])[0]

@@ -14,11 +14,14 @@ const MAIL = { not_required: 'Не требуется', pending: 'Ожидает
 const METHODS = { mean: 'Среднее по каждому часу', median: 'Медиана по каждому часу', linear: 'Линейный тренд по каждому часу' }
 const dateLabel = value => new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeZone: 'Europe/Moscow' }).format(new Date(`${value}T12:00:00+03:00`))
 
+// Вся вкладка: настройки, запрос расчёта, график и история отчётов.
 export default function NotificationsPage() {
+  // settings — сохранённое на сервере; draft — то, что сейчас меняем в форме.
   const [settings, setSettings] = useState(null)
   const [draft, setDraft] = useState(null)
   const [dates, setDates] = useState({})
   const [day, setDay] = useState(moscowDay(-1))
+  // Сюда кладём ответ расчёта: из него заполняются карточки, график и таблица.
   const [preview, setPreview] = useState(null)
   const [stale, setStale] = useState(false)
   const [previewing, setPreviewing] = useState(false)
@@ -28,12 +31,14 @@ export default function NotificationsPage() {
   const [previewError, setPreviewError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
+  // Номер запроса помогает не показать старый ответ поверх нового.
   const sequence = useRef(0)
   const pendingRequest = useRef(null)
   const [reading, setReading] = useState('')
   const [meters, setMeters] = useState([])
   const [meterSearch, setMeterSearch] = useState('')
 
+  // Справочник счётчиков нужен, когда пользователь выбирает состав группы.
   useEffect(() => {
     if (draft?.baseline.data_mode !== 'available') return undefined
     let active = true
@@ -42,10 +47,12 @@ export default function NotificationsPage() {
     return () => { active = false }
   }, [draft?.baseline.data_mode])
 
+  // «Рассчитать и показать»: проверяем форму и просим сервер посчитать отклонения.
   const calculate = useCallback(async (nextDay, nextDraft) => {
     if (nextDraft.baseline.mode === 'live') { nextDay = moscowDay(); setDay(nextDay) }
     const errors = ruleErrors(nextDraft, nextDay)
     if (errors.length) { setPreviewError(errors.join(' ')); return }
+    // Предыдущий запрос больше не нужен, запускаем новый.
     pendingRequest.current?.abort()
     const controller = new AbortController()
     pendingRequest.current = controller
@@ -54,6 +61,7 @@ export default function NotificationsPage() {
     setPreviewing(true); setPreviewError('')
     try {
       let result
+      // pending означает «данные ещё читаются». Спрашиваем снова через 3 секунды.
       for (let attempt = 0; attempt < 210; attempt += 1) {
         result = await previewNotifications({ day: nextDay, baseline: nextDraft.baseline, threshold_percent: nextDraft.threshold_percent }, { signal: controller.signal })
         if (id !== sequence.current) return
@@ -68,6 +76,7 @@ export default function NotificationsPage() {
       }
       if (result.state === 'pending') throw new Error('Проверка занимает слишком много времени. Повторите позже.')
       setReading('')
+      // Меняем состояние — React сам обновит график и карточки.
       if (id === sequence.current) { setPreview(result); setStale(false) }
     } catch (e) { if (id === sequence.current) setPreviewError(e.message) }
     finally { if (id === sequence.current) setPreviewing(false) }
@@ -75,6 +84,7 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     let active = true
+    // При открытии берём настройки с сервера и сразу показываем расчёт.
     async function load() {
       try {
         const value = await notificationsRequest('settings/')
@@ -93,6 +103,7 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     let active = true
+    // История отчётов обновляется отдельно от предварительного графика.
     const refresh = () => notificationsRequest(`reports/?page=${page}`)
       .then(value => { if (active) setReports(value) })
       .catch(e => { if (active) setError(e.message) })
@@ -101,20 +112,25 @@ export default function NotificationsPage() {
     return () => { active = false; clearInterval(timer) }
   }, [page])
 
+  // Сумма известных измерений для отдельной карточки, даже если сравнение не прошло.
   const availablePoints = preview?.data_mode === 'available'
     ? preview.curve.filter(point => point.display_kwh != null && Number.isFinite(Number(point.display_kwh))) : []
   const availableEnergy = availablePoints.reduce((sum, point) => sum + Number(point.display_kwh), 0)
   const previewDay = preview?.day
   useEffect(() => {
     if (draft?.baseline.mode !== 'live' || stale || !previewDay) return undefined
+    // Пока открыта страница, обновляем оперативный расчёт раз в минуту.
     const timer = setInterval(() => calculate(moscowDay(), draft), 60000)
     return () => clearInterval(timer)
   }, [calculate, draft, stale, previewDay])
 
+  // После правки формы старый график уже относится к прежним настройкам.
   function invalidate() { pendingRequest.current?.abort(); setReading(''); sequence.current += 1; setPreviewing(false); setStale(true); setNotice(''); setPreviewError('') }
+  // Например: changeRule('history_days', 3) меняет N на 3 только в draft.
   function changeRule(key, value) {
     invalidate()
     setDraft(current => {
+      // Копируем настройки и заменяем одно поле, остальные оставляем.
       const baseline = { ...current.baseline, [key]: value }
       if (key === 'history_days' && value > 0) baseline.minimum_days = Math.min(baseline.minimum_days, value)
       return { ...current, baseline }
@@ -122,6 +138,7 @@ export default function NotificationsPage() {
     if (key === 'mode') setDay(value === 'live' ? moscowDay() : dates.last_day ?? moscowDay(-1))
   }
 
+  // «Сохранить правило»: здесь настройки действительно отправляются на сохранение.
   async function save(event) {
     event.preventDefault()
     const errors = ruleErrors(draft, day)
@@ -196,6 +213,7 @@ export default function NotificationsPage() {
           {stale && <p className="notifications-message" role="status">Настройки изменены. Пересчитайте график — ниже предыдущий результат.</p>}
           {preview && <div aria-busy={previewing} className={stale ? 'notification-preview stale' : 'notification-preview'}>
             <h3>Проверка за {dateLabel(preview.day)}: {STATUS[preview.status]}</h3>
+            {/* Карточки с итогами ответа сервера. */}
             <div className="notifications-summary">
               <p>Факт за проверяемые часы: <strong>{formatNumber(preview.energy_kwh, 3)} кВт·ч</strong></p>
               <p>Ожидается по кривой: <strong>{formatNumber(preview.average_kwh, 3)} кВт·ч</strong></p>
@@ -209,6 +227,7 @@ export default function NotificationsPage() {
             </p>}
             {preview.warning && <p className="notifications-message" role="status">{preview.warning}</p>}
             {preview.data_mode === 'available' && <p>Факт и кривая относятся к одному подмножеству счётчиков для каждого часа. Сумма по доступным часам не является полной энергией суток. Время относится к чтению источника; ранее сохранённые агрегаты могут иметь другой снимок данных.</p>}
+            {/* Передаём почасовые точки в отдельный компонент графика. */}
             <ConsumptionCurve points={preview.curve} />
             <p>{preview.explanation} Пропуски остаются пропусками; измеренный ноль отображается как ноль. Получено: {formatDateTime(preview.as_of)}.</p>
             <details><summary>Почасовые данные и отклонения</summary><div className="notifications-table"><table>
@@ -231,6 +250,7 @@ export default function NotificationsPage() {
               <tbody>{preview.reference_days.map(item => <tr key={item.day}><td>{dateLabel(item.day)}</td>{item.hours.map((value,hour) => <td key={hour}>{formatNumber(value, 3)}</td>)}</tr>)}</tbody>
             </table></div></details>
           </div>}
+          {/* Этот флажок применяется к фоновой проверке после сохранения правила. */}
           <h3>Автоматическая проверка</h3>
           <label className="notifications-toggle"><input type="checkbox" checked={draft.enabled} onChange={e => setDraft({ ...draft, enabled: e.target.checked })} />Включить фоновую проверку и письма</label>
           <p>При невозможности сравнить ни один завершённый час, включая нехватку истории, придёт отдельное письмо о данных — не чаще одного за календарный день Москвы. Потеря отдельных счётчиков видна на сайте.</p>
@@ -241,6 +261,7 @@ export default function NotificationsPage() {
         </form>
       </section>
     </>}
+    {/* Сохранённые сервером отчёты, а не результат кнопки предварительного расчёта. */}
     <section className="notifications-card"><h2>Мои отчёты</h2>
       <div className="notifications-table"><table><thead><tr><th>День</th><th>Режим / функция</th><th>Факт, кВт·ч</th><th>Ожидается, кВт·ч</th><th>Результат</th><th>Письмо</th></tr></thead>
         <tbody>{reports.results.map(report => <tr key={report.id}>

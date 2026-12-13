@@ -221,6 +221,8 @@ class ReaderTests(unittest.TestCase):
                     release.set()
                     list(reader.entries.values())[0]['future'].result(timeout=2)
                     self.assertEqual(reader.get(controller,2026,now=NOW)['state'],'partial')
+                    with patch('adapter.completeness.resolve_profile', side_effect=ValueError('blocked profile')):
+                        self.assertEqual(reader.get(controller, 2026, now=NOW)['state'], 'error')
                 finally:
                     release.set()
                     reader.pool.shutdown()

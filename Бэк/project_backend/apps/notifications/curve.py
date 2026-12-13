@@ -5,12 +5,14 @@ from statistics import median
 import hashlib
 import json
 
+# Значения по умолчанию; сама проверка полей находится в normalize_rule().
 DEFAULT_RULE = {'method': 'mean', 'window_mode': 'last_n', 'history_days': 7,
     'date_from': None, 'date_to': None, 'day_group': 'day_type', 'minimum_days': 1,
     'mode': 'daily', 'absolute_threshold': '0', 'data_mode':'strict', 'meters':[],
     'min_time_percent':'90', 'min_meters_percent':'90'}
 
 
+# Проверяем настройки и дополняем пропущенные поля значениями по умолчанию.
 def normalize_rule(value):
     if not isinstance(value, dict) or set(value) - set(DEFAULT_RULE):
         raise ValueError('Неизвестные настройки кривой')
@@ -62,6 +64,7 @@ def normalize_rule(value):
     return rule
 
 
+# Отпечаток настроек: нужен, чтобы различать версии правила в отчётах.
 def rule_key(rule, threshold):
     normalized=normalize_rule(rule)
     if normalized['data_mode']=='strict':
@@ -70,13 +73,16 @@ def rule_key(rule, threshold):
         sort_keys=True).encode()).hexdigest()
 
 
+# Границы поиска истории. Проверяемый день в свою историю не попадает.
 def history_bounds(day, rule):
     rule = normalize_rule(rule)
     if rule['window_mode'] == 'range':
         return date.fromisoformat(rule['date_from']), min(day, date.fromisoformat(rule['date_to'])+timedelta(days=1))
+    # Берём запас дат: N подходящих дней выберем позже, после проверки типа дня.
     return day-timedelta(days=rule['history_days']*7+7), day
 
 
+# Решаем, подходит ли прошлый день: любой, тот же день недели или рабочий/выходной.
 def same_group(left, right, group):
     if group == 'all':
         return True
@@ -85,19 +91,23 @@ def same_group(left, right, group):
     return (left.weekday() >= 5) == (right.weekday() >= 5)
 
 
+# Строгая сумма: нужны известные значения всего того же набора счётчиков.
 def complete_total(values, scope):
     if not scope or set(values) != scope or any(v is None or not v.is_finite() for v in values.values()):
         return None
     return sum(values.values(), Decimal(0))
 
 
+# Считаем ожидаемую энергию одного часа по выбранным историческим дням.
 def fitted_value(samples, day, method):
     values = [value for _, value in samples]
+    # Медиана — середина набора; одиночный большой скачок влияет на неё меньше.
     if method == 'median':
         return Decimal(median(values)), None
+    # Среднее: сумма значений / число подходящих дней.
     if method == 'mean':
         return sum(values)/len(values), None
-    # Centre on the target date: intercept is f(target), slope is kWh/day.
+    # Тренд: строим прямую по реальным датам и берём её значение на проверяемый день.
     xs = [Decimal((sample_day-day).days) for sample_day,_ in samples]
     xm, ym = sum(xs)/len(xs), sum(values)/len(values)
     denominator = sum((x-xm)**2 for x in xs)
@@ -107,6 +117,7 @@ def fitted_value(samples, day, method):
     return ym-slope*xm, slope
 
 
+# Считаем точки за 24 часа и общий итог: отклонение, норма или недостаток данных.
 def evaluate_curve(day, hours, rule, threshold, closed_hours=24):
     rule = normalize_rule(rule)
     try:
@@ -117,11 +128,13 @@ def evaluate_curve(day, hours, rule, threshold, closed_hours=24):
         raise ValueError('Процентный порог должен быть от 0.01 до 10000')
     if type(closed_hours) is not int or not 0 <= closed_hours <= 24:
         raise ValueError('Некорректное число завершённых часов')
+    # Проверку полноты и неполных групп выполняет отдельная функция.
     if rule['data_mode']=='available':
         from .quality_curve import evaluate_available
         return evaluate_available(day,hours,rule,threshold,closed_hours)
     begin, finish = history_bounds(day, rule)
     candidates = sorted((d for d in hours if begin <= d < finish and same_group(d,day,rule['day_group'])), reverse=True)
+    # candidates уже отсортированы от новых дат к старым: оставляем последние N.
     if rule['window_mode'] == 'last_n':
         candidates = candidates[:rule['history_days']]
     actual_hours = hours.get(day,{})
@@ -131,6 +144,7 @@ def evaluate_curve(day, hours, rule, threshold, closed_hours=24):
     points, training = [], {}
     with localcontext() as context:
         context.prec = 50
+        # У каждого часа своя выборка истории и своё ожидаемое значение.
         for hour in range(24):
             samples = []
             for previous in candidates:
@@ -139,16 +153,19 @@ def evaluate_curve(day, hours, rule, threshold, closed_hours=24):
                 if value is not None:
                     samples.append((previous,value))
             expected, slope = (None,None)
+            # Для прямой нужны хотя бы два исторических значения.
             minimum = max(rule['minimum_days'], 2 if rule['method']=='linear' else 1)
             if len(samples) >= minimum:
                 expected, slope = fitted_value(samples,day,rule['method'])
             actual = complete_total(actual_hours.get(hour,{}),scope) if hour < closed_hours else None
             deviation, anomaly, tolerance = None, False, None
             if expected is not None:
+                # Берём больший из двух порогов: процентный или заданный в кВт·ч.
                 tolerance = max(abs(expected)*threshold/100, Decimal(rule['absolute_threshold']))
                 if actual is not None:
                     difference = actual-expected
                     deviation = difference/abs(expected)*100 if expected else (Decimal(0) if actual == 0 else None)
+                    # Проверяем рост и падение; точное совпадение не считается отклонением.
                     anomaly = abs(difference) > 0 and abs(difference) >= tolerance
             reason = ('Час ещё не завершён' if hour >= closed_hours else
                       'Нет полных показаний тех же счётчиков' if actual is None else
@@ -158,6 +175,7 @@ def evaluate_curve(day, hours, rule, threshold, closed_hours=24):
                 'upper':expected+tolerance if expected is not None else None,
                 'sample_count':len(samples),'deviation_percent':deviation,'anomaly':anomaly,
                 'reason':reason,'slope_kwh_per_day':slope})
+        # Час участвует в оценке, только если известны и факт, и ожидание.
         checked = [p for p in points[:closed_hours] if p['actual_kwh'] is not None and p['expected_kwh'] is not None]
         alerts = [p for p in checked if p['anomaly']]
         status = 'critical' if alerts else 'normal' if closed_hours and len(checked)==closed_hours else 'insufficient'

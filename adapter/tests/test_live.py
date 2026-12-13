@@ -15,7 +15,8 @@ class LiveHoursTests(TestCase):
         self.document={'connection':'paradigm','source_table':'public.readings','columns':{'ts':'ts','sensor_name':'sensor_name','pt':'pt'},
             'quality':{'min_coverage':0.9,'max_duplicate_fraction':0.001},'sensor_map':{}}
         self.controller=SimpleNamespace(store=MagicMock(),registry={'paradigm':'dbname=test'})
-        self.controller.store.query.return_value={'id':'test-profile','document':self.document,'signature':'approved'}
+        self.controller.store.query.return_value={'id':'test-profile','document':self.document,
+                                                  'signature':'approved','validated':True}
         self.settings=SimpleNamespace(source_dsn='dbname=test',source_table='public.readings',profile=self.document,sample_seconds=Decimal(5))
 
     def run_live(self, rows, now=NOW):
@@ -59,10 +60,21 @@ class LiveHoursTests(TestCase):
         self.controller.store.query.return_value=None
         with patch.dict('os.environ',{'ENERGY_NOTIFICATION_FALLBACK_SCHEMA':''}),self.assertRaises(ValueError):
             live_hours(self.controller,NOW)
-        self.controller.store.query.return_value={'id':'test','document':self.document,'signature':'approved'}
+        self.controller.store.query.return_value={'id':'test','document':self.document,
+                                                  'signature':'approved','validated':True}
         self.document['sensor_map']={'A':'same','B':'same'}
         second={**self.row(),'sensor_name':'B'}
         with self.assertRaises(ValueError):self.run_live([self.row(),second])
+
+    def test_blocked_active_profile_cannot_use_fallback_or_cached_hours(self):
+        self.run_live([self.row()])
+        self.controller.store.query.return_value['validated'] = False
+        with patch.dict('os.environ', {'ENERGY_NOTIFICATION_FALLBACK_SCHEMA': 'adapter_control'}), \
+                patch('adapter.live.psycopg.connect') as connect:
+            with self.assertRaisesRegex(ValueError, 'активный проверенный профиль'):
+                live_hours(self.controller, NOW)
+        self.controller.store.connection.assert_not_called()
+        connect.assert_not_called()
 
     def test_merged_duplicates_use_only_unique_time_support(self):
         row={**self.row(),'unique_points_count':719}

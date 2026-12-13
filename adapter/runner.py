@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
@@ -25,6 +25,10 @@ class RefreshError(Exception):
 
 class RefreshInterrupted(RefreshError):
     pass
+
+
+class ProfileIncompatible(RefreshError, ValueError):
+    """The current source or configuration conflicts with the approved profile."""
 
 
 class DayQualityError(RefreshError):
@@ -215,7 +219,7 @@ def validate_required_rows(source, profile, normalized, begin, finish):
 def refresh(settings: Settings, *, start: date | None = None, end: date | None = None,
             apply=False, checkpoint_path=Path("energy_aggregation/local.checkpoint.json"),
             allow_empty=False, now=None, emit=None, allowed_sensors=None, stop_requested=None,
-            expected_schema_signature=None):
+            expected_schema_signature=None, observe_source_schema=None, write_guard=nullcontext):
     """No DDL, scheduler installation or writes to the source. Dry-run is the default."""
     checkpoint_path = Path(checkpoint_path)
     if settings.profile and not allowed_sensors:
@@ -249,13 +253,20 @@ def refresh(settings: Settings, *, start: date | None = None, end: date | None =
                 raise RefreshError("Use separate source and target databases")
         source_profile = settings.profile or {
             'source_table': settings.source_table, 'columns': {field: field for field in SOURCE_COLUMNS}}
-        types = column_types(source, source_profile)
-        capabilities = source_capabilities(source_profile, types)
+        try:
+            types = column_types(source, source_profile)
+            capabilities = source_capabilities(source_profile, types)
+        except ValueError as exc:
+            if not settings.profile:
+                raise
+            raise ProfileIncompatible(str(exc)) from exc
         if not settings.profile and types.get('ts') != 'timestamptz':
             raise ValueError('Для timestamp без часового пояса нужен подтверждённый профиль с source_timezone')
         normalized = source_cte(source_profile, types)
         if expected_schema_signature is not None and expected_schema_signature != capabilities['signature']:
-            raise RefreshError('Структура источника изменилась после предварительного расчёта. Выполните новый предварительный расчёт; прежние агрегаты сохранены.')
+            raise ProfileIncompatible('Структура источника изменилась после предварительного расчёта. Выполните новый предварительный расчёт; прежние агрегаты сохранены.')
+        if observe_source_schema is not None:
+            observe_source_schema(capabilities['signature'])
         preflight(target, settings.hourly_table, HOURLY_COLUMNS, "timestamptz")
         preflight(target, settings.daily_table, DAILY_COLUMNS, "date")
         with target_lock(target, settings):
@@ -317,7 +328,7 @@ def refresh(settings: Settings, *, start: date | None = None, end: date | None =
                     hourly, daily = build_rows(stats, settings)
                     day = day_start.date()
                     if apply:
-                        with target.transaction():
+                        with write_guard(), target.transaction():
                             target.execute("SET LOCAL lock_timeout='5s'")
                             target.execute(window_query(settings.hourly_table), (day_start, day_end))
                             target.execute(window_query(settings.daily_table), (day, day+timedelta(days=1)))

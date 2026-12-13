@@ -22,13 +22,13 @@ def live_hours(controller, now=None):
     now = now or datetime.now(ZoneInfo('Europe/Moscow'))
     local = now.astimezone(ZoneInfo('Europe/Moscow'))
     finish = local.replace(minute=0,second=0,microsecond=0)
-    profile = controller.store.query("SELECT id,document,signature FROM profiles WHERE active AND validated",one=True)
+    profile = controller.store.query("SELECT id,document,signature,validated FROM profiles WHERE active",one=True)
     fallback = os.environ.get('ENERGY_NOTIFICATION_FALLBACK_SCHEMA')
     if profile is None and fallback:
         with controller.store.connection() as conn:
-            profile = conn.execute(sql.SQL('SELECT id,document,signature FROM {}.profiles WHERE active AND validated').format(
+            profile = conn.execute(sql.SQL('SELECT id,document,signature,validated FROM {}.profiles WHERE active AND validated').format(
                 sql.Identifier(fallback))).fetchone()
-    if not profile:
+    if not profile or not profile['validated']:
         raise ValueError('Для проверки текущего дня нужен активный проверенный профиль источника')
     from .service import build_settings
     settings = build_settings(profile['document'],controller.registry)

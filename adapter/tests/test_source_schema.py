@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from dataclasses import replace
 import os
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -13,9 +14,10 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 
 from adapter.mapping import FIELDS, column_types, inspect_source, source_capabilities, validate_profile
-from adapter.model import Settings, table_parts
+from adapter.model import Settings, build_rows, table_parts
 from adapter.runner import RefreshError, refresh, target_lock
-from adapter.service import Controller, process_job
+from adapter.service import Controller, process_job, worker
+from adapter.store import Store
 from adapter.tests import test_adapter as fixtures
 
 PROFILE = fixtures.PROFILE
@@ -292,20 +294,119 @@ class SourceSchemaTests(unittest.TestCase):
             payload={'profile_id':profile['id'],'from':'2026-10-15','to':'2026-10-16'}
             preview=controller.dispatch('POST','/jobs',payload)
             process_job(controller,preview)
-            self.store.query("UPDATE adapter_control.jobs SET status='succeeded' WHERE id=%s",(preview['id'],))
+            controller.dispatch('POST', f"/profiles/{profile['id']}/activate", {})
+            queued = self.store.enqueue(profile['id'], 'scheduled', date(2026, 10, 15), date(2026, 10, 16),
+                                        slot='schema-change-daily')
             with psycopg.connect(self.source_dsn) as conn:
                 conn.execute('ALTER TABLE public.review_readings DROP COLUMN pt')
             apply=controller.dispatch('POST','/jobs',{**payload,'kind':'apply','preview_id':preview['id']})
             with self.assertRaisesRegex(RefreshError,'после предварительного'):
                 process_job(controller,apply)
             self.assertEqual(self.daily()['energy_kwh'],24)
+            self.assertFalse(self.store.profile(profile['id'])['validated'])
+            blocked = self.store.job(apply['id'])['events'][-1]
+            self.assertEqual(blocked['event'], 'profile_blocked')
+            self.assertIn('Структура источника', blocked['reason'])
+            restarted = Controller(self.store, controller.registry)
+            with self.assertRaisesRegex(ValueError, 'Допуск профиля закрыт'):
+                process_job(restarted, queued)
+            from adapter.completeness import resolve_profile
+            from adapter.notification_data import profile_settings
+            for read_profile in (resolve_profile, profile_settings):
+                with self.assertRaises(ValueError):
+                    read_profile(restarted)
             preview=controller.dispatch('POST','/jobs',payload)
             self.assertFalse(self.store.profile(profile['id'])['validated'])
             process_job(controller,preview)
-            self.store.query("UPDATE adapter_control.jobs SET status='succeeded' WHERE id=%s",(preview['id'],))
+            with self.assertRaisesRegex(ValueError, 'устаревшие подписи'):
+                process_job(controller, apply)
+            self.assertTrue(self.store.profile(profile['id'])['validated'])
             apply=controller.dispatch('POST','/jobs',{**payload,'kind':'apply','preview_id':preview['id']})
             process_job(controller,apply)
             self.assertEqual(self.daily()['energy_kwh'],24)
+
+    def test_restarted_worker_rechecks_source_schema_before_scheduled_replacement(self):
+        self.run_refresh(True)
+        controller = Controller(self.store, {'paradigm': self.source_dsn})
+        begin, end = date(2026, 10, 15), date(2026, 10, 16)
+        with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.target_dsn}):
+            profile = self.fixture.approve_and_activate(controller, self.profile, begin, end)
+            queued = self.store.enqueue(profile['id'], 'scheduled', begin, end, slot='restart-schema')
+            self.store.query("UPDATE jobs SET status='running', attempts=1 WHERE id=%s", (queued['id'],))
+            with psycopg.connect(self.source_dsn) as connection:
+                connection.execute('ALTER TABLE public.review_readings DROP COLUMN pt')
+                connection.execute('UPDATE public.review_readings SET p1 = 2000')
+
+            stop = Event()
+            with patch.object(stop, 'wait', side_effect=lambda _: stop.set()):
+                worker(Controller(Store(self.target_dsn), controller.registry), stop)
+
+        job = self.store.job(queued['id'])
+        self.assertEqual((job['status'], job['attempts']), ('failed', 2))
+        self.assertIn('Структура источника изменилась', job['error'])
+        self.assertFalse(self.store.profile(profile['id'])['validated'])
+        self.assertIsNone(self.store.profile(profile['id'])['attempted_until'])
+        self.assertEqual(self.daily()['energy_kwh'], 24)
+
+    def test_preview_records_incompatible_source_before_target_preflight_failure(self):
+        self.run_refresh(True)
+        controller = Controller(self.store, {'paradigm': self.source_dsn})
+        begin, end = date(2026, 10, 15), date(2026, 10, 16)
+        with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.target_dsn}):
+            profile = self.fixture.approve_and_activate(controller, self.profile, begin, end)
+            with psycopg.connect(self.source_dsn) as connection:
+                connection.execute('ALTER TABLE public.review_readings DROP COLUMN pt')
+            preview = self.store.enqueue(profile['id'], 'preview', begin, end)
+            with patch('adapter.runner.preflight', side_effect=RefreshError('Таблицы назначения недоступны')):
+                with self.assertRaisesRegex(RefreshError, 'Таблицы назначения недоступны'):
+                    process_job(controller, preview)
+
+        self.assertFalse(self.store.profile(profile['id'])['validated'])
+        blocked = self.store.job(preview['id'])['events'][-1]
+        self.assertEqual(blocked['event'], 'profile_blocked')
+        self.assertIn('Структура источника изменилась', blocked['reason'])
+        self.assertEqual(self.daily()['energy_kwh'], 24)
+
+    def test_scheduled_writer_stops_if_another_profile_becomes_active_before_write(self):
+        self.run_refresh(True)
+        controller = Controller(self.store, {'paradigm': self.source_dsn})
+        begin, end = date(2026, 10, 15), date(2026, 10, 16)
+        with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.target_dsn}):
+            old = self.fixture.approve_and_activate(controller, self.profile, begin, end)
+            new = controller.dispatch('POST', '/profiles', {**self.profile, 'name': 'Новый профиль'})
+            process_job(controller, self.store.enqueue(new['id'], 'preview', begin, end))
+            scheduled = self.store.enqueue(old['id'], 'scheduled', begin, end, slot='switch-before-write')
+            with psycopg.connect(self.source_dsn) as connection:
+                connection.execute('UPDATE public.review_readings SET pt = 2000')
+
+            def switch_profile(stats, settings):
+                result = build_rows(stats, settings)
+                controller.dispatch('POST', f"/profiles/{new['id']}/activate", {})
+                return result
+
+            with patch('adapter.runner.build_rows', side_effect=switch_profile):
+                with self.assertRaisesRegex(ValueError, 'Допуск профиля изменился до записи суток'):
+                    process_job(controller, scheduled)
+
+        self.assertTrue(self.store.profile(new['id'])['active'])
+        self.assertIsNone(self.store.profile(old['id'])['attempted_until'])
+        self.assertEqual(self.daily()['energy_kwh'], 24)
+
+    def test_older_preview_cannot_publish_or_revoke_a_newer_approval(self):
+        controller = Controller(self.store, {'paradigm': self.source_dsn})
+        begin, end = date(2026, 10, 15), date(2026, 10, 16)
+        with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.target_dsn}):
+            profile = self.fixture.approve_and_activate(controller, self.profile, begin, end)
+            baseline = self.store.latest_preview(profile['id'])
+            older = self.store.enqueue(profile['id'], 'preview', begin, end)
+            newer = self.store.enqueue(profile['id'], 'preview', begin, end)
+            process_job(controller, newer)
+
+        with self.assertRaisesRegex(ValueError, 'Профиль уже подтверждён более новым'):
+            self.store.complete_preview(older, baseline['id'])
+        self.assertFalse(self.store.revoke_profile(older, 'Устаревшее наблюдение', baseline['id']))
+        self.assertTrue(self.store.profile(profile['id'])['validated'])
+        self.assertEqual(self.store.latest_preview(profile['id'])['id'], newer['id'])
 
     def test_queued_apply_rechecks_completed_day_boundary(self):
         self.run_refresh(True)

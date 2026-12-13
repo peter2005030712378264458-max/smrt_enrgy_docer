@@ -666,34 +666,44 @@ def get_summary(request):
 
     where_sql, params = _aggregate_where_sql(data_names, request)
     range_start, range_end, range_params = _timeseries_bounds_sql(request, 'hour', 'timestamp')
+    # The hourly primary key guarantees one row per meter in a bucket.
+    complete_scope = "COUNT(*) = (SELECT devices_count FROM meter_scope)"
     with dashboard_connection(_analytics_db_alias()) as connection:
         row = row_to_dict(
             connection.execute(
                 f"""
                 WITH filtered AS (
-                    SELECT *
+                    SELECT bucket_start, sensor_name, points_count, active_power_w_avg,
+                           active_power_w_avg_count, energy_kwh, available_energy_kwh,
+                           voltage_avg_v, voltage_avg_v_count, frequency_hz_avg, frequency_hz_avg_count
                     FROM {_hourly_table()} a
                     {where_sql}
                 ),
+                meter_scope AS (
+                    SELECT COUNT(DISTINCT sensor_name) AS devices_count,
+                           COALESCE(SUM(points_count), 0) AS points,
+                           COUNT(*) FILTER (WHERE active_power_w_avg_count IS NULL) AS unverified_rows,
+                           {_weighted_avg_sql("voltage_avg_v", "filtered")} AS avg_voltage_v,
+                           {_weighted_avg_sql("frequency_hz_avg", "filtered")} AS avg_frequency_hz
+                    FROM filtered
+                ),
                 bucketed AS (
                     SELECT bucket_start,
-                           ({_summed_metric_sql('active_power_w_avg', 'filtered')}) / 1000.0 AS total_power_kw,
-                           {_hourly_energy_sql('filtered')} AS energy_kwh,
-                           SUM(available_energy_kwh) AS available_energy_kwh,
-                           SUM(points_count) AS points_count
+                           CASE WHEN {complete_scope}
+                                THEN ({_summed_metric_sql('active_power_w_avg', 'filtered')}) / 1000.0
+                           END AS total_power_kw,
+                           CASE WHEN {complete_scope} THEN {_hourly_energy_sql('filtered')} END AS energy_kwh,
+                           SUM(available_energy_kwh) AS available_energy_kwh
                     FROM filtered
                     GROUP BY bucket_start
                 ),
                 range_bounds AS (
                     SELECT {range_start} AS start_at,{range_end} AS end_at
                     FROM (SELECT bucket_start AS timestamp FROM bucketed) b
-                ), latest AS (
-                    SELECT MAX(bucket_start) AS bucket_start
-                    FROM filtered
                 )
-                SELECT COALESCE((SELECT SUM(points_count) FROM filtered), 0) AS points,
-                       (SELECT COUNT(DISTINCT sensor_name) FROM filtered) AS devices_count,
-                       (SELECT COUNT(*) FROM filtered WHERE active_power_w_avg_count IS NULL) AS unverified_rows,
+                SELECT (SELECT points FROM meter_scope) AS points,
+                       (SELECT devices_count FROM meter_scope) AS devices_count,
+                       (SELECT unverified_rows FROM meter_scope) AS unverified_rows,
                        MIN(bucketed.bucket_start) AS date_from,
                        MAX(bucketed.bucket_start) AS date_to,
                        CASE WHEN COUNT(*)=(SELECT EXTRACT(EPOCH FROM end_at-start_at)/3600+1 FROM range_bounds)
@@ -701,13 +711,9 @@ def get_summary(request):
                        SUM(bucketed.available_energy_kwh) AS available_energy_kwh,
                        AVG(bucketed.total_power_kw) AS avg_power_kw,
                        MAX(bucketed.total_power_kw) AS max_power_kw,
-                       (SELECT {_weighted_avg_sql("voltage_avg_v", "filtered")} FROM filtered) AS avg_voltage_v,
-                       (SELECT {_weighted_avg_sql("frequency_hz_avg", "filtered")} FROM filtered) AS avg_frequency_hz,
-                       (
-                           SELECT ({_summed_metric_sql('active_power_w_avg', 'current_rows')}) / 1000.0
-                           FROM filtered current_rows
-                           JOIN latest ON latest.bucket_start = current_rows.bucket_start
-                       ) AS current_power_kw,
+                       (SELECT avg_voltage_v FROM meter_scope) AS avg_voltage_v,
+                       (SELECT avg_frequency_hz FROM meter_scope) AS avg_frequency_hz,
+                       (SELECT total_power_kw FROM bucketed ORDER BY bucket_start DESC LIMIT 1) AS current_power_kw,
                        MAX(bucketed.bucket_start) AS timestamp_iso
                 FROM bucketed
                 """,

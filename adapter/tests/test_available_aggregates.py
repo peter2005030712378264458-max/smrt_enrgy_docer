@@ -117,7 +117,7 @@ class AvailableAggregateTests(unittest.TestCase):
         with psycopg.connect(self.fixture.source_dsn) as conn:
             conn.execute("INSERT INTO customer VALUES ('2026-10-15 00:00','unknown',1,230)")
         with patch.dict(os.environ, {'ENERGY_AGG_TARGET_DSN': self.fixture.target_dsn}):
-            profile = controller.dispatch('POST', '/profiles', self.profile)
+            profile = self.fixture.approve_and_activate(controller, self.profile, date(2026, 10, 16), date(2026, 10, 17))
             job = self.fixture.store.enqueue(profile['id'], 'scheduled', date(2026,10,15), date(2026,10,17))
             process_job(controller, job)
             current = self.fixture.store.profile(profile['id'])

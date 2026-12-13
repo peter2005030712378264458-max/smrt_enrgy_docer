@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from .mapping import inspect_source, validate_profile
 from .connections import saved_connections, add_connection, check_connection, registry_path
 from .model import Settings, table_parts
-from .runner import refresh, RefreshError, RefreshInterrupted, fingerprint, directory_signature
+from .runner import refresh, RefreshError, RefreshInterrupted, ProfileIncompatible, fingerprint, directory_signature
 from .store import Store
 
 LOG = logging.getLogger('adapter')
@@ -71,14 +71,14 @@ def directory_alias(document, registry):
     alias = document.get('directory_connection') or (
         'directory' if 'directory' in registry else document['connection'])
     if alias not in registry:
-        raise ValueError('Неизвестное подключение справочника')
+        raise ProfileIncompatible('Неизвестное подключение справочника')
     return alias
 
 
 def build_settings(document, registry):
     profile = validate_profile(document)
     if profile.get('connection') not in registry or profile.get('connection') == 'directory':
-        raise ValueError('Неизвестное серверное подключение')
+        raise ProfileIncompatible('Неизвестное серверное подключение')
     directory_alias(profile, registry)
     return Settings(registry[profile['connection']], os.environ['ENERGY_AGG_TARGET_DSN'],
                     source_table=profile['source_table'], profile=profile,
@@ -91,11 +91,15 @@ def directory_names(document, registry):
     with psycopg.connect(dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
         conn.execute("SET default_transaction_read_only=on")
         conn.execute("SET statement_timeout='15s'")
-        names = [row['name'] for row in conn.execute(sql.SQL('SELECT {}::text AS name FROM {}').format(
-            sql.Identifier(document.get('directory_column', 'sensor_name')),
-            sql.Identifier(*table_parts(document.get('directory_table', 'public.sensor_directory'))))).fetchall()]
+        try:
+            names = [row['name'] for row in conn.execute(sql.SQL('SELECT {}::text AS name FROM {}').format(
+                sql.Identifier(document.get('directory_column', 'sensor_name')),
+                sql.Identifier(*table_parts(document.get('directory_table', 'public.sensor_directory'))))).fetchall()]
+        except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn,
+                psycopg.errors.InvalidSchemaName, psycopg.errors.InsufficientPrivilege) as exc:
+            raise ProfileIncompatible('Таблица или столбец справочника недоступны; агрегаты не изменены') from exc
         if not names or any(name is None or not name.strip() for name in names):
-            raise ValueError('Справочник пуст или содержит пустые идентификаторы; агрегаты не изменены')
+            raise ProfileIncompatible('Справочник пуст или содержит пустые идентификаторы; агрегаты не изменены')
         return set(names)
 
 
@@ -174,10 +178,12 @@ class Controller:
             profile = self.store.profile(route[1])
             if profile['signature'] != fingerprint(build_settings(profile['document'], self.registry)):
                 raise ValueError('Нужна новая версия профиля и предварительный расчёт нового алгоритма')
-            if not profile['validated']:
-                raise ValueError('Сначала выполните успешный предварительный расчёт этого профиля')
             with self.store.connection() as conn:
                 conn.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE')
+                approved = conn.execute('SELECT validated FROM profiles WHERE id=%s FOR UPDATE',
+                                        (route[1],)).fetchone()
+                if not approved or not approved['validated']:
+                    raise ValueError('Сначала выполните успешный предварительный расчёт этого профиля')
                 conn.execute('UPDATE profiles SET active=false WHERE active')
                 conn.execute('UPDATE profiles SET active=true WHERE id=%s', (route[1],))
             from .completeness import REPORTS as calendar_reports
@@ -236,14 +242,38 @@ class Controller:
                 preview = self.store.job(preview_id or '')
                 if preview['kind'] != 'preview' or preview['status'] != 'succeeded' or preview['profile_id'] != profile['id'] or preview['date_from'] != begin or preview['date_to'] != end:
                     raise ValueError('Нужен успешный предварительный расчёт того же профиля и диапазона')
-                plan = next((event for event in preview['events'] if event['event'] == 'plan'), None)
+                plan = preview_event(preview, 'plan')
                 effective_end = min(end, datetime.now(ZoneInfo('Europe/Moscow')).date())
                 if not plan or date.fromisoformat(plan['to_exclusive'][:10]) != effective_end:
                     raise ValueError('После предварительного расчёта изменилась граница завершённых суток. Повторите проверку.')
-                if not any(event['event'] == 'schema' for event in preview['events']):
+                if not preview_event(preview, 'schema'):
                     raise ValueError('Нужен новый предварительный расчёт с проверкой доступных столбцов')
             return self.store.enqueue(profile['id'], kind, begin, end, preview_id)
         raise ValueError('Неизвестная операция')
+
+
+def preview_event(preview, event_type):
+    if not preview:
+        return {}
+    return next((event for event in reversed(preview['events']) if event['event'] == event_type), {})
+
+
+def apply_preview_schema(store, job, now):
+    preview = store.job(job.get('preview_id') or '')
+    if (preview['status'] != 'succeeded' or preview['kind'] != 'preview'
+            or preview['profile_id'] != job['profile_id']
+            or (preview['date_from'], preview['date_to']) != (job['date_from'], job['date_to'])):
+        raise ValueError('Нужен успешный предварительный расчёт того же профиля и диапазона')
+    plan = preview_event(preview, 'plan')
+    if not plan or plan.get('algorithm_version') != 3:
+        raise ValueError('Выполните новый предварительный расчёт текущего алгоритма')
+    effective_end = min(job['date_to'], now.astimezone(ZoneInfo('Europe/Moscow')).date())
+    if date.fromisoformat(plan['to_exclusive'][:10]) != effective_end:
+        raise ValueError('После предварительного расчёта изменилась граница завершённых суток. Повторите проверку.')
+    schema = preview_event(preview, 'schema')
+    if not schema.get('signature') or not schema.get('directory_signature'):
+        raise ValueError('Выполните новый предварительный расчёт с проверкой столбцов и справочника')
+    return schema
 
 
 def process_job(controller, job, stop_requested=None):
@@ -256,47 +286,66 @@ def process_job(controller, job, stop_requested=None):
             conn.execute("SET statement_timeout='15s'")
             store.event(job['id'], clean_json({'event': 'inspection', **inspect_source(conn, document['source_table'])}))
         return
-    settings = build_settings(document, controller.registry)
-    if profile_record['signature'] != fingerprint(settings):
-        raise ValueError('Подключения или параметры назначения изменились. Создайте и проверьте новую версию профиля.')
-    allowed = directory_names(document, controller.registry)
-    expected_schema = None
-    if job['kind'] == 'apply':
-        preview = store.job(job.get('preview_id') or '')
-        if (preview['status'] != 'succeeded' or preview['kind'] != 'preview'
-                or preview['profile_id'] != job['profile_id']
-                or (preview['date_from'], preview['date_to']) != (job['date_from'], job['date_to'])):
-            raise ValueError('Нужен успешный предварительный расчёт того же профиля и диапазона')
-        plan = next((event for event in preview['events'] if event['event'] == 'plan'), None)
-        if not plan or plan.get('algorithm_version') != 3:
-            raise ValueError('Выполните новый предварительный расчёт текущего алгоритма')
-        effective_end = min(job['date_to'], datetime.now(ZoneInfo('Europe/Moscow')).date())
-        if not plan or date.fromisoformat(plan['to_exclusive'][:10]) != effective_end:
-            raise ValueError('После предварительного расчёта изменилась граница завершённых суток. Повторите проверку.')
-        expected_schema = next((event.get('signature') for event in preview['events'] if event['event'] == 'schema'), None)
-        if not expected_schema:
-            raise ValueError('Выполните новый предварительный расчёт с проверкой доступных столбцов')
-        expected_directory = next((event.get('directory_signature') for event in preview['events'] if event['event'] == 'schema'), None)
-        if expected_directory != directory_signature(allowed):
-            raise ValueError('Состав справочника изменился; выполните новый предварительный расчёт')
-    if job['kind'] == 'preview':
-        store.query('UPDATE profiles SET validated=false WHERE id=%s', (job['profile_id'],))
-        from .completeness import REPORTS as calendar_reports
-        calendar_reports.invalidate()
+    kind = job['kind']
+    writing = kind in ('apply', 'scheduled')
+    if kind == 'scheduled' and not profile_record['active']:
+        raise ValueError('Профиль задания больше не активен')
+    if writing and not profile_record['validated']:
+        raise ValueError('Допуск профиля закрыт. Выполните успешный предварительный расчёт.')
+    from .completeness import REPORTS as calendar_reports
+
+    latest = store.latest_preview(job['profile_id'])
+    preview_id = latest['id'] if latest else None
+    approved = preview_event(latest, 'schema') if profile_record['validated'] else {}
+
+    def block(reason):
+        if store.revoke_profile(job, reason, preview_id):
+            calendar_reports.invalidate()
+
+    def observe_schema(signature):
+        if signature != approved.get('signature'):
+            block('Структура источника изменилась после предварительного расчёта.')
+
+    def guard_write():
+        return store.guard_write(job['profile_id'], preview_id, scheduled=kind == 'scheduled')
+
+    now = datetime.now(timezone.utc)
     days = []
+
     def emit(event):
         if event['event'] == 'day':
             days.append(event)
-        if event['event'] in ('day', 'day_skipped') and job['kind'] in ('apply', 'scheduled'):
-            store.record_day(job['profile_id'], job['id'], event, scheduled=job['kind'] == 'scheduled')
+        if writing and event['event'] in ('day', 'day_skipped'):
+            store.record_day(job['profile_id'], job['id'], event, scheduled=kind == 'scheduled')
         store.event(job['id'], clean_json(event))
-    refresh(settings, start=job['date_from'], end=job['date_to'], apply=job['kind'] in ('apply', 'scheduled'),
-            emit=emit, allowed_sensors=allowed, stop_requested=stop_requested,
-            expected_schema_signature=expected_schema)
+
+    try:
+        settings = build_settings(document, controller.registry)
+        if profile_record['signature'] != fingerprint(settings):
+            raise ProfileIncompatible('Подключения или параметры назначения изменились. Создайте и проверьте новую версию профиля.')
+        if writing and (not approved.get('signature') or not approved.get('directory_signature')):
+            raise ProfileIncompatible('Нет сохранённых подписей. Выполните новый предварительный расчёт.')
+        if kind == 'apply':
+            preview = apply_preview_schema(store, job, now)
+            if any(preview[key] != approved[key] for key in ('signature', 'directory_signature')):
+                raise ValueError('Этот предварительный расчёт использует устаревшие подписи. Повторите проверку диапазона.')
+        allowed = directory_names(document, controller.registry)
+        if approved and approved.get('directory_signature') != directory_signature(allowed):
+            reason = 'Состав справочника изменился; выполните новый предварительный расчёт'
+            if writing:
+                raise ProfileIncompatible(reason)
+            block(reason)
+        refresh(settings, start=job['date_from'], end=job['date_to'], apply=writing, now=now,
+                emit=emit, allowed_sensors=allowed, stop_requested=stop_requested,
+                expected_schema_signature=approved['signature'] if writing else None,
+                observe_source_schema=observe_schema if not writing and approved else None,
+                write_guard=guard_write)
+    except ProfileIncompatible as exc:
+        block(str(exc))
+        raise
     if not days:
         raise RefreshError('В диапазоне нет завершённых суток; запись не выполнялась')
-    if job['kind'] == 'preview':
-        store.query('UPDATE profiles SET validated=true WHERE id=%s', (job['profile_id'],))
+    if kind == 'preview' and store.complete_preview(job, preview_id):
         calendar_reports.invalidate()
 
 
@@ -325,16 +374,20 @@ def worker(controller, stop):
                         continue
                     try:
                         process_job(controller, job, stop.is_set)
-                        controller.store.query("UPDATE jobs SET status='succeeded',finished_at=now() WHERE id=%s", (job['id'],))
+                        if job['kind'] != 'preview':
+                            controller.store.query("""UPDATE jobs SET status='succeeded', finished_at=now()
+                                WHERE id=%s AND status='running' AND attempts=%s""", (job['id'], job['attempts']))
                     except Exception as exc:
                         if isinstance(exc, RefreshInterrupted):
-                            controller.store.query("UPDATE jobs SET status='queued',attempts=attempts-1,error=%s WHERE id=%s", (str(exc), job['id']))
+                            controller.store.query("""UPDATE jobs SET status='queued',attempts=attempts-1,error=%s
+                                WHERE id=%s AND status='running' AND attempts=%s""", (str(exc), job['id'], job['attempts']))
                             continue
                         retry = job['kind'] == 'scheduled' and job['attempts'] < 5 and isinstance(exc, psycopg.OperationalError)
                         message = ('Ошибка PostgreSQL; проверьте доступность, права и структуру' if isinstance(exc, psycopg.Error)
                                    else str(exc) if isinstance(exc, (ValueError, RefreshError)) else 'Внутренняя ошибка задания')
                         controller.store.query('''UPDATE jobs SET status=%s,error=%s,finished_at=now(),
-                            available_at=now()+interval '5 minutes' WHERE id=%s''', ('queued' if retry else 'failed', message, job['id']))
+                            available_at=now()+interval '5 minutes' WHERE id=%s AND status='running' AND attempts=%s''',
+                            ('queued' if retry else 'failed', message, job['id'], job['attempts']))
                         LOG.error('job=%s status=%s error=%s', job['id'], 'retry' if retry else 'failed', message)
         except Exception:
             LOG.error('Worker unavailable; retrying control database connection')

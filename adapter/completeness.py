@@ -373,8 +373,15 @@ class CalendarReader:
         if self.stopping.is_set():
             return dict(state='busy',year=year,poll_after_seconds=5)
         _, _, _, today = year_bounds(year, now)
+        resolved = None
+        if self.reader is read_year:
+            try:
+                resolved = resolve_profile(controller)
+            except (ValueError, KeyError, psycopg.Error):
+                return dict(state='error', year=year, detail='Не удалось проверить полноту данных')
         identity = hashlib.sha256(json.dumps([controller.registry,
-            os.environ.get('ENERGY_AVAILABILITY_PROFILE_ID'), self.revision], sort_keys=True).encode()).hexdigest()
+            os.environ.get('ENERGY_AVAILABILITY_PROFILE_ID'), resolved[2] if resolved else None,
+            self.revision], sort_keys=True).encode()).hexdigest()
         key = (controller.store.schema, year, today, identity)
         with self.lock:
             entry = self.entries.get(key)
@@ -409,15 +416,17 @@ class CalendarReader:
                         if self.reader is read_year:
                             from .completeness_cache import cache_from_store
                             cache = cache_from_store(controller.store)
-                            resolved = resolve_profile(controller)
-                            saved = cache.snapshot(resolved[2],year)
+                            current = resolve_profile(controller)
+                            if current[2] != resolved[2]:
+                                raise ValueError('Профиль изменился до начала проверки')
+                            saved = cache.snapshot(current[2],year)
                             if saved:
                                 publish(mark_stale(saved,now=now))
-                            options.update(cache=cache,resolved=resolved,force_history=refresh)
+                            options.update(cache=cache,resolved=current,force_history=refresh)
                             options['stop_requested'] = self.stopping.is_set
                         result = self.reader(controller, year, publish, **options)
                         if self.reader is read_year:
-                            cache.save_snapshot(resolved[2],year,result)
+                            cache.save_snapshot(current[2],year,result)
                     except Exception as exc:
                         LOG.warning('Calendar check failed: %s.%s', type(exc).__module__, type(exc).__name__)
                         if isinstance(exc,psycopg.Error) and any(d.get('completeness_percent') is not None for d in entry['result'].get('days', [])):

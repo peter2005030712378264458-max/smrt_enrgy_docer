@@ -1,0 +1,973 @@
+SELECT 1 ms median/min/max 0.15535349996298464 0.10192600007030705 0.5253159999938362
+filters
+Sort  (cost=89480986.77..89481229.66 rows=97155 width=136) (actual time=876.640..876.650 rows=181 loops=1)
+  Sort Key: sm.data_name
+  Sort Method: quicksort  Memory: 39kB
+  Buffers: shared hit=10
+  CTE sensor_metadata
+    ->  Unique  (cost=21688.34..24360.10 rows=97155 width=236) (actual time=874.979..875.015 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=21688.34..21931.23 rows=97155 width=236) (actual time=874.978..874.986 rows=181 loops=1)
+                Sort Key: sd.sensor_name, sd.id, sd.roomid, meter_room.room_number, meter_room.floor_number, meter_building.building_name, meter_room.room_description, (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)), f.id, f.feeder_description
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Right Join  (cost=962.26..2681.52 rows=97155 width=236) (actual time=874.657..874.812 rows=181 loops=1)
+                      Merge Cond: (meter_room.id = sd.roomid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=409.34..418.86 rows=3810 width=132) (actual time=874.094..874.100 rows=181 loops=1)
+                            Sort Key: meter_room.id
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=3
+                            ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=132) (actual time=874.049..874.062 rows=181 loops=1)
+                                  Hash Cond: (meter_building.id = meter_room.buildingid)
+                                  Buffers: shared hit=3
+                                  ->  Seq Scan on building meter_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.005..0.005 rows=1 loops=1)
+                                        Buffers: shared hit=1
+                                  ->  Hash  (cost=16.00..16.00 rows=600 width=104) (actual time=874.004..874.005 rows=181 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                        Buffers: shared hit=2
+                                        ->  Seq Scan on room meter_room  (cost=0.00..16.00 rows=600 width=104) (actual time=873.943..873.961 rows=181 loops=1)
+                                              Buffers: shared hit=2
+                      ->  Sort  (cost=552.92..565.67 rows=5100 width=76) (actual time=0.555..0.561 rows=181 loops=1)
+                            Sort Key: sd.roomid
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=2
+                            ->  Merge Right Join  (cost=143.23..238.86 rows=5100 width=76) (actual time=0.459..0.523 rows=181 loops=1)
+                                  Merge Cond: (f.feeder_name = (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)))
+                                  Buffers: shared hit=2
+                                  ->  Sort  (cost=59.86..61.98 rows=850 width=68) (actual time=0.132..0.138 rows=181 loops=1)
+                                        Sort Key: f.feeder_name
+                                        Sort Method: quicksort  Memory: 33kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on feeder f  (cost=0.00..18.50 rows=850 width=68) (actual time=0.005..0.014 rows=181 loops=1)
+                                              Buffers: shared hit=1
+                                  ->  Sort  (cost=83.37..86.37 rows=1200 width=40) (actual time=0.318..0.323 rows=181 loops=1)
+                                        Sort Key: (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text))
+                                        Sort Method: quicksort  Memory: 36kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on sensor_directory sd  (cost=0.00..22.00 rows=1200 width=40) (actual time=0.067..0.194 rows=181 loops=1)
+                                              Buffers: shared hit=1
+  CTE consumer_links
+    ->  Unique  (cost=85347747.76..88999869.14 rows=132804414 width=264) (actual time=0.579..0.624 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=85347747.76..85679758.79 rows=132804414 width=264) (actual time=0.578..0.585 rows=181 loops=1)
+                Sort Key: sm_1.data_name, sm_1.feeder_id, sm_1.feeder_name, sm_1.feeder_description, consumer_room.id, consumer_room.room_number, consumer_room.floor_number, consumer_building.building_name, consumer_room.room_description, os.struc_name
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Left Join  (cost=71371.11..2064608.91 rows=132804414 width=264) (actual time=0.361..0.426 rows=181 loops=1)
+                      Merge Cond: (sm_1.feeder_id = rf.feederid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=15307.92..15550.81 rows=97155 width=100) (actual time=0.092..0.097 rows=181 loops=1)
+                            Sort Key: sm_1.feeder_id
+                            Sort Method: quicksort  Memory: 38kB
+                            ->  CTE Scan on sensor_metadata sm_1  (cost=0.00..1943.10 rows=97155 width=100) (actual time=0.004..0.062 rows=181 loops=1)
+                      ->  Materialize  (cost=56063.19..57430.13 rows=273387 width=168) (actual time=0.263..0.288 rows=181 loops=1)
+                            Buffers: shared hit=5
+                            ->  Sort  (cost=56063.19..56746.66 rows=273387 width=168) (actual time=0.262..0.268 rows=181 loops=1)
+                                  Sort Key: rf.feederid
+                                  Sort Method: quicksort  Memory: 39kB
+                                  Buffers: shared hit=5
+                                  ->  Merge Left Join  (cost=4774.88..8947.55 rows=273387 width=168) (actual time=0.173..0.234 rows=181 loops=1)
+                                        Merge Cond: (rf.roomid = consumer_room.id)
+                                        Buffers: shared hit=5
+                                        ->  Sort  (cost=158.51..164.16 rows=2260 width=8) (actual time=0.024..0.029 rows=181 loops=1)
+                                              Sort Key: rf.roomid
+                                              Sort Method: quicksort  Memory: 33kB
+                                              Buffers: shared hit=1
+                                              ->  Seq Scan on room_feeder rf  (cost=0.00..32.60 rows=2260 width=8) (actual time=0.003..0.009 rows=181 loops=1)
+                                                    Buffers: shared hit=1
+                                        ->  Materialize  (cost=4616.38..4737.35 rows=24194 width=164) (actual time=0.144..0.167 rows=181 loops=1)
+                                              Buffers: shared hit=4
+                                              ->  Sort  (cost=4616.38..4676.86 rows=24194 width=164) (actual time=0.143..0.149 rows=181 loops=1)
+                                                    Sort Key: consumer_room.id
+                                                    Sort Method: quicksort  Memory: 39kB
+                                                    Buffers: shared hit=4
+                                                    ->  Merge Right Join  (cost=497.51..866.77 rows=24194 width=164) (actual time=0.095..0.113 rows=181 loops=1)
+                                                          Merge Cond: (os.id = consumer_room.org_structureid)
+                                                          Buffers: shared hit=4
+                                                          ->  Sort  (cost=88.17..91.35 rows=1270 width=36) (actual time=0.011..0.011 rows=1 loops=1)
+                                                                Sort Key: os.id
+                                                                Sort Method: quicksort  Memory: 25kB
+                                                                Buffers: shared hit=1
+                                                                ->  Seq Scan on org_structure os  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.003..0.003 rows=1 loops=1)
+                                                                      Buffers: shared hit=1
+                                                          ->  Sort  (cost=409.34..418.86 rows=3810 width=136) (actual time=0.079..0.084 rows=181 loops=1)
+                                                                Sort Key: consumer_room.org_structureid
+                                                                Sort Method: quicksort  Memory: 39kB
+                                                                Buffers: shared hit=3
+                                                                ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=136) (actual time=0.043..0.054 rows=181 loops=1)
+                                                                      Hash Cond: (consumer_building.id = consumer_room.buildingid)
+                                                                      Buffers: shared hit=3
+                                                                      ->  Seq Scan on building consumer_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.002..0.002 rows=1 loops=1)
+                                                                            Buffers: shared hit=1
+                                                                      ->  Hash  (cost=16.00..16.00 rows=600 width=108) (actual time=0.031..0.031 rows=181 loops=1)
+                                                                            Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                                                            Buffers: shared hit=2
+                                                                            ->  Seq Scan on room consumer_room  (cost=0.00..16.00 rows=600 width=108) (actual time=0.002..0.009 rows=181 loops=1)
+                                                                                  Buffers: shared hit=2
+  ->  CTE Scan on sensor_metadata sm  (cost=0.00..442066.21 rows=97155 width=136) (actual time=875.573..876.594 rows=181 loops=1)
+        Buffers: shared hit=10
+        SubPlan 3
+          ->  CTE Scan on consumer_links cl  (cost=0.00..2988099.31 rows=660702 width=0) (actual time=0.009..0.009 rows=1 loops=181)
+                Filter: ((consumer_room_id IS NOT NULL) AND (data_name = sm.data_name))
+                Rows Removed by Filter: 90
+                Buffers: shared hit=5
+Planning:
+  Buffers: shared hit=62
+Planning Time: 0.836 ms
+JIT:
+  Functions: 73
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+  Timing: Generation 5.161 ms, Inlining 66.179 ms, Optimization 456.433 ms, Emission 351.356 ms, Total 879.130 ms
+Execution Time: 1122.629 ms
+filters
+GroupAggregate  (cost=97579479247.40..98058600450.78 rows=200 width=40) (actual time=1009.583..1010.441 rows=181 loops=1)
+  Group Key: consumers.room
+  Buffers: shared hit=10
+  CTE sensor_metadata
+    ->  Unique  (cost=21688.34..24360.10 rows=97155 width=236) (actual time=1008.262..1008.298 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=21688.34..21931.23 rows=97155 width=236) (actual time=1008.262..1008.269 rows=181 loops=1)
+                Sort Key: sd.sensor_name, sd.id, sd.roomid, meter_room.room_number, meter_room.floor_number, meter_building.building_name, meter_room.room_description, (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)), f.id, f.feeder_description
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Right Join  (cost=962.26..2681.52 rows=97155 width=236) (actual time=1007.952..1008.121 rows=181 loops=1)
+                      Merge Cond: (meter_room.id = sd.roomid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=409.34..418.86 rows=3810 width=132) (actual time=1007.461..1007.468 rows=181 loops=1)
+                            Sort Key: meter_room.id
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=3
+                            ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=132) (actual time=1007.418..1007.431 rows=181 loops=1)
+                                  Hash Cond: (meter_building.id = meter_room.buildingid)
+                                  Buffers: shared hit=3
+                                  ->  Seq Scan on building meter_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.004..0.005 rows=1 loops=1)
+                                        Buffers: shared hit=1
+                                  ->  Hash  (cost=16.00..16.00 rows=600 width=104) (actual time=1007.401..1007.401 rows=181 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                        Buffers: shared hit=2
+                                        ->  Seq Scan on room meter_room  (cost=0.00..16.00 rows=600 width=104) (actual time=1007.342..1007.362 rows=181 loops=1)
+                                              Buffers: shared hit=2
+                      ->  Sort  (cost=552.92..565.67 rows=5100 width=76) (actual time=0.482..0.488 rows=181 loops=1)
+                            Sort Key: sd.roomid
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=2
+                            ->  Merge Right Join  (cost=143.23..238.86 rows=5100 width=76) (actual time=0.388..0.451 rows=181 loops=1)
+                                  Merge Cond: (f.feeder_name = (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)))
+                                  Buffers: shared hit=2
+                                  ->  Sort  (cost=59.86..61.98 rows=850 width=68) (actual time=0.130..0.135 rows=181 loops=1)
+                                        Sort Key: f.feeder_name
+                                        Sort Method: quicksort  Memory: 33kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on feeder f  (cost=0.00..18.50 rows=850 width=68) (actual time=0.005..0.013 rows=181 loops=1)
+                                              Buffers: shared hit=1
+                                  ->  Sort  (cost=83.37..86.37 rows=1200 width=40) (actual time=0.251..0.256 rows=181 loops=1)
+                                        Sort Key: (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text))
+                                        Sort Method: quicksort  Memory: 36kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on sensor_directory sd  (cost=0.00..22.00 rows=1200 width=40) (actual time=0.011..0.128 rows=181 loops=1)
+                                              Buffers: shared hit=1
+  CTE consumer_links
+    ->  Unique  (cost=85347747.76..88999869.14 rows=132804414 width=264) (actual time=1008.830..1008.877 rows=181 loops=1)
+          Buffers: shared hit=10
+          ->  Sort  (cost=85347747.76..85679758.79 rows=132804414 width=264) (actual time=1008.829..1008.837 rows=181 loops=1)
+                Sort Key: sm_1.data_name, sm_1.feeder_id, sm_1.feeder_name, sm_1.feeder_description, consumer_room.id, consumer_room.room_number, consumer_room.floor_number, consumer_building.building_name, consumer_room.room_description, os.struc_name
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=10
+                ->  Merge Left Join  (cost=71371.11..2064608.91 rows=132804414 width=264) (actual time=1008.617..1008.682 rows=181 loops=1)
+                      Merge Cond: (sm_1.feeder_id = rf.feederid)
+                      Buffers: shared hit=10
+                      ->  Sort  (cost=15307.92..15550.81 rows=97155 width=100) (actual time=1008.361..1008.366 rows=181 loops=1)
+                            Sort Key: sm_1.feeder_id
+                            Sort Method: quicksort  Memory: 38kB
+                            Buffers: shared hit=5
+                            ->  CTE Scan on sensor_metadata sm_1  (cost=0.00..1943.10 rows=97155 width=100) (actual time=1008.268..1008.333 rows=181 loops=1)
+                                  Buffers: shared hit=5
+                      ->  Materialize  (cost=56063.19..57430.13 rows=273387 width=168) (actual time=0.248..0.273 rows=181 loops=1)
+                            Buffers: shared hit=5
+                            ->  Sort  (cost=56063.19..56746.66 rows=273387 width=168) (actual time=0.247..0.254 rows=181 loops=1)
+                                  Sort Key: rf.feederid
+                                  Sort Method: quicksort  Memory: 39kB
+                                  Buffers: shared hit=5
+                                  ->  Merge Left Join  (cost=4774.88..8947.55 rows=273387 width=168) (actual time=0.165..0.226 rows=181 loops=1)
+                                        Merge Cond: (rf.roomid = consumer_room.id)
+                                        Buffers: shared hit=5
+                                        ->  Sort  (cost=158.51..164.16 rows=2260 width=8) (actual time=0.023..0.027 rows=181 loops=1)
+                                              Sort Key: rf.roomid
+                                              Sort Method: quicksort  Memory: 33kB
+                                              Buffers: shared hit=1
+                                              ->  Seq Scan on room_feeder rf  (cost=0.00..32.60 rows=2260 width=8) (actual time=0.004..0.010 rows=181 loops=1)
+                                                    Buffers: shared hit=1
+                                        ->  Materialize  (cost=4616.38..4737.35 rows=24194 width=164) (actual time=0.137..0.160 rows=181 loops=1)
+                                              Buffers: shared hit=4
+                                              ->  Sort  (cost=4616.38..4676.86 rows=24194 width=164) (actual time=0.137..0.143 rows=181 loops=1)
+                                                    Sort Key: consumer_room.id
+                                                    Sort Method: quicksort  Memory: 39kB
+                                                    Buffers: shared hit=4
+                                                    ->  Merge Right Join  (cost=497.51..866.77 rows=24194 width=164) (actual time=0.091..0.109 rows=181 loops=1)
+                                                          Merge Cond: (os.id = consumer_room.org_structureid)
+                                                          Buffers: shared hit=4
+                                                          ->  Sort  (cost=88.17..91.35 rows=1270 width=36) (actual time=0.006..0.006 rows=1 loops=1)
+                                                                Sort Key: os.id
+                                                                Sort Method: quicksort  Memory: 25kB
+                                                                Buffers: shared hit=1
+                                                                ->  Seq Scan on org_structure os  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.003..0.003 rows=1 loops=1)
+                                                                      Buffers: shared hit=1
+                                                          ->  Sort  (cost=409.34..418.86 rows=3810 width=136) (actual time=0.080..0.085 rows=181 loops=1)
+                                                                Sort Key: consumer_room.org_structureid
+                                                                Sort Method: quicksort  Memory: 39kB
+                                                                Buffers: shared hit=3
+                                                                ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=136) (actual time=0.042..0.054 rows=181 loops=1)
+                                                                      Hash Cond: (consumer_building.id = consumer_room.buildingid)
+                                                                      Buffers: shared hit=3
+                                                                      ->  Seq Scan on building consumer_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.001..0.001 rows=1 loops=1)
+                                                                            Buffers: shared hit=1
+                                                                      ->  Hash  (cost=16.00..16.00 rows=600 width=108) (actual time=0.030..0.031 rows=181 loops=1)
+                                                                            Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                                                            Buffers: shared hit=2
+                                                                            ->  Seq Scan on room consumer_room  (cost=0.00..16.00 rows=600 width=108) (actual time=0.002..0.009 rows=181 loops=1)
+                                                                                  Buffers: shared hit=2
+  ->  Sort  (cost=97490455018.15..97650162085.28 rows=63882826851 width=64) (actual time=1009.553..1009.570 rows=362 loops=1)
+        Sort Key: consumers.room
+        Sort Method: quicksort  Memory: 41kB
+        Buffers: shared hit=10
+        ->  Append  (cost=98188249.76..71614110180.65 rows=63882826851 width=64) (actual time=1008.966..1009.332 rows=362 loops=1)
+              Buffers: shared hit=10
+              ->  Subquery Scan on consumers  (cost=98188249.76..100937500.01 rows=13280441 width=64) (actual time=1008.965..1009.006 rows=181 loops=1)
+                    Buffers: shared hit=10
+                    ->  Unique  (cost=98188249.76..100804695.60 rows=13280441 width=320) (actual time=1008.963..1008.991 rows=181 loops=1)
+                          Buffers: shared hit=10
+                          ->  Sort  (cost=98188249.76..98515305.49 rows=130822292 width=320) (actual time=1008.963..1008.967 rows=181 loops=1)
+                                Sort Key: cl.feeder_name, (COALESCE(NULLIF(cl.room_description, ''::text), NULLIF(cl.org_structure, ''::text), cl.room)), cl.org_structure, cl.room, cl.floor, cl.building, cl.data_name
+                                Sort Method: quicksort  Memory: 39kB
+                                Buffers: shared hit=10
+                                ->  CTE Scan on consumer_links cl  (cost=0.00..3642210.77 rows=130822292 width=320) (actual time=1008.835..1008.913 rows=181 loops=1)
+                                      Filter: ((consumer_room_id IS NOT NULL) AND (room IS NOT NULL) AND (room <> ''::text))
+                                      Buffers: shared hit=10
+              ->  Subquery Scan on breakers  (cost=68798517751.60..70554930277.88 rows=63869546410 width=64) (actual time=0.267..0.309 rows=181 loops=1)
+                    ->  Unique  (cost=68798517751.60..69916234813.78 rows=63869546410 width=320) (actual time=0.264..0.293 rows=181 loops=1)
+                          ->  Sort  (cost=68798517751.60..68958191617.63 rows=63869546410 width=320) (actual time=0.263..0.268 rows=181 loops=1)
+                                Sort Key: sm.feeder_name, (COALESCE(sm.feeder_name, sm.data_name)), cl_1.room, cl_1.floor, cl_1.building, sm.data_name
+                                Sort Method: quicksort  Memory: 39kB
+                                ->  Merge Join  (cost=54885864.96..1013258246.11 rows=63869546410 width=320) (actual time=0.118..0.214 rows=181 loops=1)
+                                      Merge Cond: (sm.data_name = cl_1.data_name)
+                                      ->  Sort  (cost=13645.42..13888.31 rows=97155 width=64) (actual time=0.051..0.056 rows=181 loops=1)
+                                            Sort Key: sm.data_name
+                                            Sort Method: quicksort  Memory: 33kB
+                                            ->  CTE Scan on sensor_metadata sm  (cost=0.00..1943.10 rows=97155 width=64) (actual time=0.002..0.017 rows=181 loops=1)
+                                      ->  Materialize  (cost=54872219.54..55529617.99 rows=131479690 width=128) (actual time=0.060..0.082 rows=181 loops=1)
+                                            ->  Sort  (cost=54872219.54..55200918.76 rows=131479690 width=128) (actual time=0.057..0.061 rows=181 loops=1)
+                                                  Sort Key: cl_1.data_name
+                                                  Sort Method: quicksort  Memory: 33kB
+                                                  ->  CTE Scan on consumer_links cl_1  (cost=0.00..2988099.31 rows=131479690 width=128) (actual time=0.004..0.021 rows=181 loops=1)
+                                                        Filter: ((room IS NOT NULL) AND (room <> ''::text))
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.439 ms
+JIT:
+  Functions: 94
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+  Timing: Generation 4.089 ms, Inlining 6.912 ms, Optimization 563.987 ms, Emission 436.488 ms, Total 1011.477 ms
+Execution Time: 1014.872 ms
+filters
+Sort  (cost=190028141.10..190028141.60 rows=200 width=40) (actual time=777.278..777.284 rows=1 loops=1)
+  Sort Key: cl.org_structure
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=10
+  CTE sensor_metadata
+    ->  Unique  (cost=21688.34..24360.10 rows=97155 width=236) (actual time=776.375..776.427 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=21688.34..21931.23 rows=97155 width=236) (actual time=776.374..776.397 rows=181 loops=1)
+                Sort Key: sd.sensor_name, sd.id, sd.roomid, meter_room.room_number, meter_room.floor_number, meter_building.building_name, meter_room.room_description, (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)), f.id, f.feeder_description
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Right Join  (cost=962.26..2681.52 rows=97155 width=236) (actual time=776.010..776.203 rows=181 loops=1)
+                      Merge Cond: (meter_room.id = sd.roomid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=409.34..418.86 rows=3810 width=132) (actual time=775.437..775.443 rows=181 loops=1)
+                            Sort Key: meter_room.id
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=3
+                            ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=132) (actual time=775.381..775.403 rows=181 loops=1)
+                                  Hash Cond: (meter_building.id = meter_room.buildingid)
+                                  Buffers: shared hit=3
+                                  ->  Seq Scan on building meter_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.004..0.004 rows=1 loops=1)
+                                        Buffers: shared hit=1
+                                  ->  Hash  (cost=16.00..16.00 rows=600 width=104) (actual time=775.351..775.351 rows=181 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                        Buffers: shared hit=2
+                                        ->  Seq Scan on room meter_room  (cost=0.00..16.00 rows=600 width=104) (actual time=775.233..775.311 rows=181 loops=1)
+                                              Buffers: shared hit=2
+                      ->  Sort  (cost=552.92..565.67 rows=5100 width=76) (actual time=0.562..0.567 rows=181 loops=1)
+                            Sort Key: sd.roomid
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=2
+                            ->  Merge Right Join  (cost=143.23..238.86 rows=5100 width=76) (actual time=0.420..0.507 rows=181 loops=1)
+                                  Merge Cond: (f.feeder_name = (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)))
+                                  Buffers: shared hit=2
+                                  ->  Sort  (cost=59.86..61.98 rows=850 width=68) (actual time=0.139..0.155 rows=181 loops=1)
+                                        Sort Key: f.feeder_name
+                                        Sort Method: quicksort  Memory: 33kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on feeder f  (cost=0.00..18.50 rows=850 width=68) (actual time=0.006..0.022 rows=181 loops=1)
+                                              Buffers: shared hit=1
+                                  ->  Sort  (cost=83.37..86.37 rows=1200 width=40) (actual time=0.271..0.276 rows=181 loops=1)
+                                        Sort Key: (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text))
+                                        Sort Method: quicksort  Memory: 36kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on sensor_directory sd  (cost=0.00..22.00 rows=1200 width=40) (actual time=0.013..0.138 rows=181 loops=1)
+                                              Buffers: shared hit=1
+  CTE consumer_links
+    ->  Unique  (cost=85347747.76..88999869.14 rows=132804414 width=264) (actual time=777.008..777.074 rows=181 loops=1)
+          Buffers: shared hit=10
+          ->  Sort  (cost=85347747.76..85679758.79 rows=132804414 width=264) (actual time=777.008..777.015 rows=181 loops=1)
+                Sort Key: sm.data_name, sm.feeder_id, sm.feeder_name, sm.feeder_description, consumer_room.id, consumer_room.room_number, consumer_room.floor_number, consumer_building.building_name, consumer_room.room_description, os.struc_name
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=10
+                ->  Merge Left Join  (cost=71371.11..2064608.91 rows=132804414 width=264) (actual time=776.804..776.870 rows=181 loops=1)
+                      Merge Cond: (sm.feeder_id = rf.feederid)
+                      Buffers: shared hit=10
+                      ->  Sort  (cost=15307.92..15550.81 rows=97155 width=100) (actual time=776.513..776.518 rows=181 loops=1)
+                            Sort Key: sm.feeder_id
+                            Sort Method: quicksort  Memory: 38kB
+                            Buffers: shared hit=5
+                            ->  CTE Scan on sensor_metadata sm  (cost=0.00..1943.10 rows=97155 width=100) (actual time=776.381..776.460 rows=181 loops=1)
+                                  Buffers: shared hit=5
+                      ->  Materialize  (cost=56063.19..57430.13 rows=273387 width=168) (actual time=0.283..0.307 rows=181 loops=1)
+                            Buffers: shared hit=5
+                            ->  Sort  (cost=56063.19..56746.66 rows=273387 width=168) (actual time=0.277..0.283 rows=181 loops=1)
+                                  Sort Key: rf.feederid
+                                  Sort Method: quicksort  Memory: 39kB
+                                  Buffers: shared hit=5
+                                  ->  Merge Left Join  (cost=4774.88..8947.55 rows=273387 width=168) (actual time=0.181..0.242 rows=181 loops=1)
+                                        Merge Cond: (rf.roomid = consumer_room.id)
+                                        Buffers: shared hit=5
+                                        ->  Sort  (cost=158.51..164.16 rows=2260 width=8) (actual time=0.027..0.032 rows=181 loops=1)
+                                              Sort Key: rf.roomid
+                                              Sort Method: quicksort  Memory: 33kB
+                                              Buffers: shared hit=1
+                                              ->  Seq Scan on room_feeder rf  (cost=0.00..32.60 rows=2260 width=8) (actual time=0.004..0.010 rows=181 loops=1)
+                                                    Buffers: shared hit=1
+                                        ->  Materialize  (cost=4616.38..4737.35 rows=24194 width=164) (actual time=0.147..0.170 rows=181 loops=1)
+                                              Buffers: shared hit=4
+                                              ->  Sort  (cost=4616.38..4676.86 rows=24194 width=164) (actual time=0.145..0.152 rows=181 loops=1)
+                                                    Sort Key: consumer_room.id
+                                                    Sort Method: quicksort  Memory: 39kB
+                                                    Buffers: shared hit=4
+                                                    ->  Merge Right Join  (cost=497.51..866.77 rows=24194 width=164) (actual time=0.096..0.115 rows=181 loops=1)
+                                                          Merge Cond: (os.id = consumer_room.org_structureid)
+                                                          Buffers: shared hit=4
+                                                          ->  Sort  (cost=88.17..91.35 rows=1270 width=36) (actual time=0.008..0.008 rows=1 loops=1)
+                                                                Sort Key: os.id
+                                                                Sort Method: quicksort  Memory: 25kB
+                                                                Buffers: shared hit=1
+                                                                ->  Seq Scan on org_structure os  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.003..0.003 rows=1 loops=1)
+                                                                      Buffers: shared hit=1
+                                                          ->  Sort  (cost=409.34..418.86 rows=3810 width=136) (actual time=0.081..0.087 rows=181 loops=1)
+                                                                Sort Key: consumer_room.org_structureid
+                                                                Sort Method: quicksort  Memory: 39kB
+                                                                Buffers: shared hit=3
+                                                                ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=136) (actual time=0.044..0.056 rows=181 loops=1)
+                                                                      Hash Cond: (consumer_building.id = consumer_room.buildingid)
+                                                                      Buffers: shared hit=3
+                                                                      ->  Seq Scan on building consumer_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.001..0.001 rows=1 loops=1)
+                                                                            Buffers: shared hit=1
+                                                                      ->  Hash  (cost=16.00..16.00 rows=600 width=108) (actual time=0.029..0.029 rows=181 loops=1)
+                                                                            Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                                                            Buffers: shared hit=2
+                                                                            ->  Seq Scan on room consumer_room  (cost=0.00..16.00 rows=600 width=108) (actual time=0.002..0.008 rows=181 loops=1)
+                                                                                  Buffers: shared hit=2
+  ->  HashAggregate  (cost=101003902.21..101003904.21 rows=200 width=40) (actual time=777.270..777.271 rows=1 loops=1)
+        Group Key: cl.org_structure
+        Batches: 1  Memory Usage: 40kB
+        Buffers: shared hit=10
+        ->  Unique  (cost=98188249.76..100804695.60 rows=13280441 width=320) (actual time=777.210..777.240 rows=181 loops=1)
+              Buffers: shared hit=10
+              ->  Sort  (cost=98188249.76..98515305.49 rows=130822292 width=320) (actual time=777.209..777.214 rows=181 loops=1)
+                    Sort Key: cl.feeder_name, (COALESCE(NULLIF(cl.room_description, ''::text), NULLIF(cl.org_structure, ''::text), cl.room)), cl.org_structure, cl.room, cl.floor, cl.building, cl.data_name
+                    Sort Method: quicksort  Memory: 39kB
+                    Buffers: shared hit=10
+                    ->  CTE Scan on consumer_links cl  (cost=0.00..3642210.77 rows=130822292 width=320) (actual time=777.013..777.117 rows=181 loops=1)
+                          Filter: ((consumer_room_id IS NOT NULL) AND (org_structure IS NOT NULL) AND (org_structure <> ''::text))
+                          Buffers: shared hit=10
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.285 ms
+JIT:
+  Functions: 76
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+  Timing: Generation 3.062 ms, Inlining 21.764 ms, Optimization 421.691 ms, Emission 331.832 ms, Total 778.349 ms
+Execution Time: 780.639 ms
+filters
+GroupAggregate  (cost=96514824187.62..96993845787.70 rows=200 width=40) (actual time=816.808..816.814 rows=1 loops=1)
+  Group Key: breakers.building
+  Buffers: shared hit=10
+  CTE sensor_metadata
+    ->  Unique  (cost=21688.34..24360.10 rows=97155 width=236) (actual time=815.847..815.885 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=21688.34..21931.23 rows=97155 width=236) (actual time=815.847..815.854 rows=181 loops=1)
+                Sort Key: sd.sensor_name, sd.id, sd.roomid, meter_room.room_number, meter_room.floor_number, meter_building.building_name, meter_room.room_description, (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)), f.id, f.feeder_description
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Right Join  (cost=962.26..2681.52 rows=97155 width=236) (actual time=815.542..815.711 rows=181 loops=1)
+                      Merge Cond: (meter_room.id = sd.roomid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=409.34..418.86 rows=3810 width=132) (actual time=815.024..815.031 rows=181 loops=1)
+                            Sort Key: meter_room.id
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=3
+                            ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=132) (actual time=814.964..814.977 rows=181 loops=1)
+                                  Hash Cond: (meter_building.id = meter_room.buildingid)
+                                  Buffers: shared hit=3
+                                  ->  Seq Scan on building meter_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.004..0.005 rows=1 loops=1)
+                                        Buffers: shared hit=1
+                                  ->  Hash  (cost=16.00..16.00 rows=600 width=104) (actual time=814.947..814.948 rows=181 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                        Buffers: shared hit=2
+                                        ->  Seq Scan on room meter_room  (cost=0.00..16.00 rows=600 width=104) (actual time=814.892..814.910 rows=181 loops=1)
+                                              Buffers: shared hit=2
+                      ->  Sort  (cost=552.92..565.67 rows=5100 width=76) (actual time=0.507..0.512 rows=181 loops=1)
+                            Sort Key: sd.roomid
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=2
+                            ->  Merge Right Join  (cost=143.23..238.86 rows=5100 width=76) (actual time=0.393..0.472 rows=181 loops=1)
+                                  Merge Cond: (f.feeder_name = (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)))
+                                  Buffers: shared hit=2
+                                  ->  Sort  (cost=59.86..61.98 rows=850 width=68) (actual time=0.134..0.153 rows=181 loops=1)
+                                        Sort Key: f.feeder_name
+                                        Sort Method: quicksort  Memory: 33kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on feeder f  (cost=0.00..18.50 rows=850 width=68) (actual time=0.007..0.015 rows=181 loops=1)
+                                              Buffers: shared hit=1
+                                  ->  Sort  (cost=83.37..86.37 rows=1200 width=40) (actual time=0.252..0.257 rows=181 loops=1)
+                                        Sort Key: (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text))
+                                        Sort Method: quicksort  Memory: 36kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on sensor_directory sd  (cost=0.00..22.00 rows=1200 width=40) (actual time=0.010..0.129 rows=181 loops=1)
+                                              Buffers: shared hit=1
+  CTE consumer_links
+    ->  Unique  (cost=85347747.76..88999869.14 rows=132804414 width=264) (actual time=0.487..0.532 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=85347747.76..85679758.79 rows=132804414 width=264) (actual time=0.486..0.493 rows=181 loops=1)
+                Sort Key: sm_1.data_name, sm_1.feeder_id, sm_1.feeder_name, sm_1.feeder_description, consumer_room.id, consumer_room.room_number, consumer_room.floor_number, consumer_building.building_name, consumer_room.room_description, os.struc_name
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Left Join  (cost=71371.11..2064608.91 rows=132804414 width=264) (actual time=0.294..0.359 rows=181 loops=1)
+                      Merge Cond: (sm_1.feeder_id = rf.feederid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=15307.92..15550.81 rows=97155 width=100) (actual time=0.043..0.048 rows=181 loops=1)
+                            Sort Key: sm_1.feeder_id
+                            Sort Method: quicksort  Memory: 38kB
+                            ->  CTE Scan on sensor_metadata sm_1  (cost=0.00..1943.10 rows=97155 width=100) (actual time=0.002..0.017 rows=181 loops=1)
+                      ->  Materialize  (cost=56063.19..57430.13 rows=273387 width=168) (actual time=0.246..0.271 rows=181 loops=1)
+                            Buffers: shared hit=5
+                            ->  Sort  (cost=56063.19..56746.66 rows=273387 width=168) (actual time=0.244..0.251 rows=181 loops=1)
+                                  Sort Key: rf.feederid
+                                  Sort Method: quicksort  Memory: 39kB
+                                  Buffers: shared hit=5
+                                  ->  Merge Left Join  (cost=4774.88..8947.55 rows=273387 width=168) (actual time=0.162..0.223 rows=181 loops=1)
+                                        Merge Cond: (rf.roomid = consumer_room.id)
+                                        Buffers: shared hit=5
+                                        ->  Sort  (cost=158.51..164.16 rows=2260 width=8) (actual time=0.022..0.027 rows=181 loops=1)
+                                              Sort Key: rf.roomid
+                                              Sort Method: quicksort  Memory: 33kB
+                                              Buffers: shared hit=1
+                                              ->  Seq Scan on room_feeder rf  (cost=0.00..32.60 rows=2260 width=8) (actual time=0.004..0.010 rows=181 loops=1)
+                                                    Buffers: shared hit=1
+                                        ->  Materialize  (cost=4616.38..4737.35 rows=24194 width=164) (actual time=0.135..0.158 rows=181 loops=1)
+                                              Buffers: shared hit=4
+                                              ->  Sort  (cost=4616.38..4676.86 rows=24194 width=164) (actual time=0.132..0.139 rows=181 loops=1)
+                                                    Sort Key: consumer_room.id
+                                                    Sort Method: quicksort  Memory: 39kB
+                                                    Buffers: shared hit=4
+                                                    ->  Merge Right Join  (cost=497.51..866.77 rows=24194 width=164) (actual time=0.088..0.106 rows=181 loops=1)
+                                                          Merge Cond: (os.id = consumer_room.org_structureid)
+                                                          Buffers: shared hit=4
+                                                          ->  Sort  (cost=88.17..91.35 rows=1270 width=36) (actual time=0.008..0.008 rows=1 loops=1)
+                                                                Sort Key: os.id
+                                                                Sort Method: quicksort  Memory: 25kB
+                                                                Buffers: shared hit=1
+                                                                ->  Seq Scan on org_structure os  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.003..0.003 rows=1 loops=1)
+                                                                      Buffers: shared hit=1
+                                                          ->  Sort  (cost=409.34..418.86 rows=3810 width=136) (actual time=0.075..0.080 rows=181 loops=1)
+                                                                Sort Key: consumer_room.org_structureid
+                                                                Sort Method: quicksort  Memory: 39kB
+                                                                Buffers: shared hit=3
+                                                                ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=136) (actual time=0.043..0.055 rows=181 loops=1)
+                                                                      Hash Cond: (consumer_building.id = consumer_room.buildingid)
+                                                                      Buffers: shared hit=3
+                                                                      ->  Seq Scan on building consumer_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.001..0.002 rows=1 loops=1)
+                                                                            Buffers: shared hit=1
+                                                                      ->  Hash  (cost=16.00..16.00 rows=600 width=108) (actual time=0.031..0.031 rows=181 loops=1)
+                                                                            Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                                                            Buffers: shared hit=2
+                                                                            ->  Seq Scan on room consumer_room  (cost=0.00..16.00 rows=600 width=108) (actual time=0.003..0.009 rows=181 loops=1)
+                                                                                  Buffers: shared hit=2
+  ->  Sort  (cost=96425799958.38..96585473824.40 rows=63869546410 width=64) (actual time=816.750..816.756 rows=181 loops=1)
+        Sort Key: breakers.building
+        Sort Method: quicksort  Memory: 33kB
+        Buffers: shared hit=10
+        ->  Subquery Scan on breakers  (cost=68798517751.60..70554930277.88 rows=63869546410 width=64) (actual time=816.691..816.732 rows=181 loops=1)
+              Buffers: shared hit=10
+              ->  Unique  (cost=68798517751.60..69916234813.78 rows=63869546410 width=320) (actual time=816.689..816.717 rows=181 loops=1)
+                    Buffers: shared hit=10
+                    ->  Sort  (cost=68798517751.60..68958191617.63 rows=63869546410 width=320) (actual time=816.688..816.693 rows=181 loops=1)
+                          Sort Key: sm.feeder_name, (COALESCE(sm.feeder_name, sm.data_name)), cl.room, cl.floor, cl.building, sm.data_name
+                          Sort Method: quicksort  Memory: 39kB
+                          Buffers: shared hit=10
+                          ->  Merge Join  (cost=54885864.96..1013258246.11 rows=63869546410 width=320) (actual time=816.558..816.646 rows=181 loops=1)
+                                Merge Cond: (sm.data_name = cl.data_name)
+                                Buffers: shared hit=10
+                                ->  Sort  (cost=13645.42..13888.31 rows=97155 width=64) (actual time=815.946..815.951 rows=181 loops=1)
+                                      Sort Key: sm.data_name
+                                      Sort Method: quicksort  Memory: 33kB
+                                      Buffers: shared hit=5
+                                      ->  CTE Scan on sensor_metadata sm  (cost=0.00..1943.10 rows=97155 width=64) (actual time=815.853..815.914 rows=181 loops=1)
+                                            Buffers: shared hit=5
+                                ->  Materialize  (cost=54872219.54..55529617.99 rows=131479690 width=128) (actual time=0.604..0.628 rows=181 loops=1)
+                                      Buffers: shared hit=5
+                                      ->  Sort  (cost=54872219.54..55200918.76 rows=131479690 width=128) (actual time=0.600..0.604 rows=181 loops=1)
+                                            Sort Key: cl.data_name
+                                            Sort Method: quicksort  Memory: 33kB
+                                            Buffers: shared hit=5
+                                            ->  CTE Scan on consumer_links cl  (cost=0.00..2988099.31 rows=131479690 width=128) (actual time=0.491..0.564 rows=181 loops=1)
+                                                  Filter: ((building IS NOT NULL) AND (building <> ''::text))
+                                                  Buffers: shared hit=5
+Planning Time: 0.277 ms
+JIT:
+  Functions: 87
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+  Timing: Generation 3.374 ms, Inlining 6.466 ms, Optimization 453.487 ms, Emission 354.972 ms, Total 818.299 ms
+Execution Time: 820.451 ms
+filters
+GroupAggregate  (cost=96514824187.62..96993845787.70 rows=200 width=40) (actual time=993.570..993.579 rows=1 loops=1)
+  Group Key: breakers.floor
+  Buffers: shared hit=10
+  CTE sensor_metadata
+    ->  Unique  (cost=21688.34..24360.10 rows=97155 width=236) (actual time=992.533..992.571 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=21688.34..21931.23 rows=97155 width=236) (actual time=992.532..992.539 rows=181 loops=1)
+                Sort Key: sd.sensor_name, sd.id, sd.roomid, meter_room.room_number, meter_room.floor_number, meter_building.building_name, meter_room.room_description, (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)), f.id, f.feeder_description
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Right Join  (cost=962.26..2681.52 rows=97155 width=236) (actual time=991.994..992.379 rows=181 loops=1)
+                      Merge Cond: (meter_room.id = sd.roomid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=409.34..418.86 rows=3810 width=132) (actual time=991.426..991.434 rows=181 loops=1)
+                            Sort Key: meter_room.id
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=3
+                            ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=132) (actual time=991.384..991.397 rows=181 loops=1)
+                                  Hash Cond: (meter_building.id = meter_room.buildingid)
+                                  Buffers: shared hit=3
+                                  ->  Seq Scan on building meter_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.006..0.006 rows=1 loops=1)
+                                        Buffers: shared hit=1
+                                  ->  Hash  (cost=16.00..16.00 rows=600 width=104) (actual time=991.361..991.361 rows=181 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                        Buffers: shared hit=2
+                                        ->  Seq Scan on room meter_room  (cost=0.00..16.00 rows=600 width=104) (actual time=991.291..991.309 rows=181 loops=1)
+                                              Buffers: shared hit=2
+                      ->  Sort  (cost=552.92..565.67 rows=5100 width=76) (actual time=0.556..0.562 rows=181 loops=1)
+                            Sort Key: sd.roomid
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=2
+                            ->  Merge Right Join  (cost=143.23..238.86 rows=5100 width=76) (actual time=0.413..0.500 rows=181 loops=1)
+                                  Merge Cond: (f.feeder_name = (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)))
+                                  Buffers: shared hit=2
+                                  ->  Sort  (cost=59.86..61.98 rows=850 width=68) (actual time=0.146..0.152 rows=181 loops=1)
+                                        Sort Key: f.feeder_name
+                                        Sort Method: quicksort  Memory: 33kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on feeder f  (cost=0.00..18.50 rows=850 width=68) (actual time=0.006..0.014 rows=181 loops=1)
+                                              Buffers: shared hit=1
+                                  ->  Sort  (cost=83.37..86.37 rows=1200 width=40) (actual time=0.257..0.263 rows=181 loops=1)
+                                        Sort Key: (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text))
+                                        Sort Method: quicksort  Memory: 36kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on sensor_directory sd  (cost=0.00..22.00 rows=1200 width=40) (actual time=0.011..0.132 rows=181 loops=1)
+                                              Buffers: shared hit=1
+  CTE consumer_links
+    ->  Unique  (cost=85347747.76..88999869.14 rows=132804414 width=264) (actual time=0.538..0.583 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=85347747.76..85679758.79 rows=132804414 width=264) (actual time=0.537..0.544 rows=181 loops=1)
+                Sort Key: sm_1.data_name, sm_1.feeder_id, sm_1.feeder_name, sm_1.feeder_description, consumer_room.id, consumer_room.room_number, consumer_room.floor_number, consumer_building.building_name, consumer_room.room_description, os.struc_name
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Left Join  (cost=71371.11..2064608.91 rows=132804414 width=264) (actual time=0.320..0.395 rows=181 loops=1)
+                      Merge Cond: (sm_1.feeder_id = rf.feederid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=15307.92..15550.81 rows=97155 width=100) (actual time=0.043..0.048 rows=181 loops=1)
+                            Sort Key: sm_1.feeder_id
+                            Sort Method: quicksort  Memory: 38kB
+                            ->  CTE Scan on sensor_metadata sm_1  (cost=0.00..1943.10 rows=97155 width=100) (actual time=0.002..0.017 rows=181 loops=1)
+                      ->  Materialize  (cost=56063.19..57430.13 rows=273387 width=168) (actual time=0.271..0.298 rows=181 loops=1)
+                            Buffers: shared hit=5
+                            ->  Sort  (cost=56063.19..56746.66 rows=273387 width=168) (actual time=0.269..0.277 rows=181 loops=1)
+                                  Sort Key: rf.feederid
+                                  Sort Method: quicksort  Memory: 39kB
+                                  Buffers: shared hit=5
+                                  ->  Merge Left Join  (cost=4774.88..8947.55 rows=273387 width=168) (actual time=0.163..0.232 rows=181 loops=1)
+                                        Merge Cond: (rf.roomid = consumer_room.id)
+                                        Buffers: shared hit=5
+                                        ->  Sort  (cost=158.51..164.16 rows=2260 width=8) (actual time=0.023..0.029 rows=181 loops=1)
+                                              Sort Key: rf.roomid
+                                              Sort Method: quicksort  Memory: 33kB
+                                              Buffers: shared hit=1
+                                              ->  Seq Scan on room_feeder rf  (cost=0.00..32.60 rows=2260 width=8) (actual time=0.006..0.011 rows=181 loops=1)
+                                                    Buffers: shared hit=1
+                                        ->  Materialize  (cost=4616.38..4737.35 rows=24194 width=164) (actual time=0.134..0.159 rows=181 loops=1)
+                                              Buffers: shared hit=4
+                                              ->  Sort  (cost=4616.38..4676.86 rows=24194 width=164) (actual time=0.131..0.138 rows=181 loops=1)
+                                                    Sort Key: consumer_room.id
+                                                    Sort Method: quicksort  Memory: 39kB
+                                                    Buffers: shared hit=4
+                                                    ->  Merge Right Join  (cost=497.51..866.77 rows=24194 width=164) (actual time=0.088..0.107 rows=181 loops=1)
+                                                          Merge Cond: (os.id = consumer_room.org_structureid)
+                                                          Buffers: shared hit=4
+                                                          ->  Sort  (cost=88.17..91.35 rows=1270 width=36) (actual time=0.008..0.008 rows=1 loops=1)
+                                                                Sort Key: os.id
+                                                                Sort Method: quicksort  Memory: 25kB
+                                                                Buffers: shared hit=1
+                                                                ->  Seq Scan on org_structure os  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.003..0.004 rows=1 loops=1)
+                                                                      Buffers: shared hit=1
+                                                          ->  Sort  (cost=409.34..418.86 rows=3810 width=136) (actual time=0.075..0.080 rows=181 loops=1)
+                                                                Sort Key: consumer_room.org_structureid
+                                                                Sort Method: quicksort  Memory: 39kB
+                                                                Buffers: shared hit=3
+                                                                ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=136) (actual time=0.043..0.055 rows=181 loops=1)
+                                                                      Hash Cond: (consumer_building.id = consumer_room.buildingid)
+                                                                      Buffers: shared hit=3
+                                                                      ->  Seq Scan on building consumer_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.002..0.002 rows=1 loops=1)
+                                                                            Buffers: shared hit=1
+                                                                      ->  Hash  (cost=16.00..16.00 rows=600 width=108) (actual time=0.030..0.030 rows=181 loops=1)
+                                                                            Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                                                            Buffers: shared hit=2
+                                                                            ->  Seq Scan on room consumer_room  (cost=0.00..16.00 rows=600 width=108) (actual time=0.003..0.009 rows=181 loops=1)
+                                                                                  Buffers: shared hit=2
+  ->  Sort  (cost=96425799958.38..96585473824.40 rows=63869546410 width=64) (actual time=993.510..993.516 rows=181 loops=1)
+        Sort Key: breakers.floor
+        Sort Method: quicksort  Memory: 33kB
+        Buffers: shared hit=10
+        ->  Subquery Scan on breakers  (cost=68798517751.60..70554930277.88 rows=63869546410 width=64) (actual time=993.442..993.483 rows=181 loops=1)
+              Buffers: shared hit=10
+              ->  Unique  (cost=68798517751.60..69916234813.78 rows=63869546410 width=320) (actual time=993.439..993.467 rows=181 loops=1)
+                    Buffers: shared hit=10
+                    ->  Sort  (cost=68798517751.60..68958191617.63 rows=63869546410 width=320) (actual time=993.438..993.443 rows=181 loops=1)
+                          Sort Key: sm.feeder_name, (COALESCE(sm.feeder_name, sm.data_name)), cl.room, cl.floor, cl.building, sm.data_name
+                          Sort Method: quicksort  Memory: 39kB
+                          Buffers: shared hit=10
+                          ->  Merge Join  (cost=54885864.96..1013258246.11 rows=63869546410 width=320) (actual time=993.303..993.391 rows=181 loops=1)
+                                Merge Cond: (sm.data_name = cl.data_name)
+                                Buffers: shared hit=10
+                                ->  Sort  (cost=13645.42..13888.31 rows=97155 width=64) (actual time=992.635..992.640 rows=181 loops=1)
+                                      Sort Key: sm.data_name
+                                      Sort Method: quicksort  Memory: 33kB
+                                      Buffers: shared hit=5
+                                      ->  CTE Scan on sensor_metadata sm  (cost=0.00..1943.10 rows=97155 width=64) (actual time=992.541..992.601 rows=181 loops=1)
+                                            Buffers: shared hit=5
+                                ->  Materialize  (cost=54872219.54..55529617.99 rows=131479690 width=128) (actual time=0.660..0.683 rows=181 loops=1)
+                                      Buffers: shared hit=5
+                                      ->  Sort  (cost=54872219.54..55200918.76 rows=131479690 width=128) (actual time=0.655..0.659 rows=181 loops=1)
+                                            Sort Key: cl.data_name
+                                            Sort Method: quicksort  Memory: 33kB
+                                            Buffers: shared hit=5
+                                            ->  CTE Scan on consumer_links cl  (cost=0.00..2988099.31 rows=131479690 width=128) (actual time=0.543..0.618 rows=181 loops=1)
+                                                  Filter: ((floor IS NOT NULL) AND (floor <> ''::text))
+                                                  Buffers: shared hit=5
+Planning Time: 0.321 ms
+JIT:
+  Functions: 87
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+  Timing: Generation 4.585 ms, Inlining 8.763 ms, Optimization 587.196 ms, Emission 395.368 ms, Total 995.911 ms
+Execution Time: 998.558 ms
+filters
+Sort  (cost=89029888.41..89029912.70 rows=9716 width=40) (actual time=735.554..735.577 rows=181 loops=1)
+  Sort Key: (COALESCE(NULLIF(sm.meter_room, ''::text), (sm.sensor_room_id)::text))
+  Sort Method: quicksort  Memory: 33kB
+  Buffers: shared hit=5
+  CTE sensor_metadata
+    ->  Unique  (cost=21688.34..24360.10 rows=97155 width=236) (actual time=735.247..735.301 rows=181 loops=1)
+          Buffers: shared hit=5
+          ->  Sort  (cost=21688.34..21931.23 rows=97155 width=236) (actual time=735.246..735.267 rows=181 loops=1)
+                Sort Key: sd.sensor_name, sd.id, sd.roomid, meter_room.room_number, meter_room.floor_number, meter_building.building_name, meter_room.room_description, (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)), f.id, f.feeder_description
+                Sort Method: quicksort  Memory: 44kB
+                Buffers: shared hit=5
+                ->  Merge Right Join  (cost=962.26..2681.52 rows=97155 width=236) (actual time=734.926..735.099 rows=181 loops=1)
+                      Merge Cond: (meter_room.id = sd.roomid)
+                      Buffers: shared hit=5
+                      ->  Sort  (cost=409.34..418.86 rows=3810 width=132) (actual time=734.415..734.421 rows=181 loops=1)
+                            Sort Key: meter_room.id
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=3
+                            ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=132) (actual time=734.374..734.387 rows=181 loops=1)
+                                  Hash Cond: (meter_building.id = meter_room.buildingid)
+                                  Buffers: shared hit=3
+                                  ->  Seq Scan on building meter_building  (cost=0.00..22.70 rows=1270 width=36) (actual time=0.004..0.004 rows=1 loops=1)
+                                        Buffers: shared hit=1
+                                  ->  Hash  (cost=16.00..16.00 rows=600 width=104) (actual time=734.358..734.359 rows=181 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                                        Buffers: shared hit=2
+                                        ->  Seq Scan on room meter_room  (cost=0.00..16.00 rows=600 width=104) (actual time=734.304..734.322 rows=181 loops=1)
+                                              Buffers: shared hit=2
+                      ->  Sort  (cost=552.92..565.67 rows=5100 width=76) (actual time=0.503..0.521 rows=181 loops=1)
+                            Sort Key: sd.roomid
+                            Sort Method: quicksort  Memory: 39kB
+                            Buffers: shared hit=2
+                            ->  Merge Right Join  (cost=143.23..238.86 rows=5100 width=76) (actual time=0.408..0.471 rows=181 loops=1)
+                                  Merge Cond: (f.feeder_name = (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text)))
+                                  Buffers: shared hit=2
+                                  ->  Sort  (cost=59.86..61.98 rows=850 width=68) (actual time=0.133..0.137 rows=181 loops=1)
+                                        Sort Key: f.feeder_name
+                                        Sort Method: quicksort  Memory: 33kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on feeder f  (cost=0.00..18.50 rows=850 width=68) (actual time=0.005..0.014 rows=181 loops=1)
+                                              Buffers: shared hit=1
+                                  ->  Sort  (cost=83.37..86.37 rows=1200 width=40) (actual time=0.261..0.266 rows=181 loops=1)
+                                        Sort Key: (regexp_replace(sd.sensor_name, '\s+Smart Meter$'::text, ''::text))
+                                        Sort Method: quicksort  Memory: 36kB
+                                        Buffers: shared hit=1
+                                        ->  Seq Scan on sensor_directory sd  (cost=0.00..22.00 rows=1200 width=40) (actual time=0.010..0.140 rows=181 loops=1)
+                                              Buffers: shared hit=1
+  CTE consumer_links
+    ->  Unique  (cost=85347747.76..88999869.14 rows=132804414 width=264) (never executed)
+          ->  Sort  (cost=85347747.76..85679758.79 rows=132804414 width=264) (never executed)
+                Sort Key: sm_1.data_name, sm_1.feeder_id, sm_1.feeder_name, sm_1.feeder_description, consumer_room.id, consumer_room.room_number, consumer_room.floor_number, consumer_building.building_name, consumer_room.room_description, os.struc_name
+                ->  Merge Left Join  (cost=71371.11..2064608.91 rows=132804414 width=264) (never executed)
+                      Merge Cond: (sm_1.feeder_id = rf.feederid)
+                      ->  Sort  (cost=15307.92..15550.81 rows=97155 width=100) (never executed)
+                            Sort Key: sm_1.feeder_id
+                            ->  CTE Scan on sensor_metadata sm_1  (cost=0.00..1943.10 rows=97155 width=100) (never executed)
+                      ->  Materialize  (cost=56063.19..57430.13 rows=273387 width=168) (never executed)
+                            ->  Sort  (cost=56063.19..56746.66 rows=273387 width=168) (never executed)
+                                  Sort Key: rf.feederid
+                                  ->  Merge Left Join  (cost=4774.88..8947.55 rows=273387 width=168) (never executed)
+                                        Merge Cond: (rf.roomid = consumer_room.id)
+                                        ->  Sort  (cost=158.51..164.16 rows=2260 width=8) (never executed)
+                                              Sort Key: rf.roomid
+                                              ->  Seq Scan on room_feeder rf  (cost=0.00..32.60 rows=2260 width=8) (never executed)
+                                        ->  Materialize  (cost=4616.38..4737.35 rows=24194 width=164) (never executed)
+                                              ->  Sort  (cost=4616.38..4676.86 rows=24194 width=164) (never executed)
+                                                    Sort Key: consumer_room.id
+                                                    ->  Merge Right Join  (cost=497.51..866.77 rows=24194 width=164) (never executed)
+                                                          Merge Cond: (os.id = consumer_room.org_structureid)
+                                                          ->  Sort  (cost=88.17..91.35 rows=1270 width=36) (never executed)
+                                                                Sort Key: os.id
+                                                                ->  Seq Scan on org_structure os  (cost=0.00..22.70 rows=1270 width=36) (never executed)
+                                                          ->  Sort  (cost=409.34..418.86 rows=3810 width=136) (never executed)
+                                                                Sort Key: consumer_room.org_structureid
+                                                                ->  Hash Right Join  (cost=23.50..182.73 rows=3810 width=136) (never executed)
+                                                                      Hash Cond: (consumer_building.id = consumer_room.buildingid)
+                                                                      ->  Seq Scan on building consumer_building  (cost=0.00..22.70 rows=1270 width=36) (never executed)
+                                                                      ->  Hash  (cost=16.00..16.00 rows=600 width=108) (never executed)
+                                                                            ->  Seq Scan on room consumer_room  (cost=0.00..16.00 rows=600 width=108) (never executed)
+  ->  HashAggregate  (cost=4845.64..5015.67 rows=9716 width=40) (actual time=735.375..735.440 rows=181 loops=1)
+        Group Key: COALESCE(NULLIF(sm.meter_room, ''::text), (sm.sensor_room_id)::text)
+        Batches: 1  Memory Usage: 417kB
+        Buffers: shared hit=5
+        ->  CTE Scan on sensor_metadata sm  (cost=0.00..4364.71 rows=96186 width=32) (actual time=735.257..735.324 rows=181 loops=1)
+              Filter: ((COALESCE(NULLIF(meter_room, ''::text), (sensor_room_id)::text) IS NOT NULL) AND (COALESCE(NULLIF(meter_room, ''::text), (sensor_room_id)::text) <> ''::text))
+              Buffers: shared hit=5
+Planning Time: 0.289 ms
+JIT:
+  Functions: 74
+  Options: Inlining true, Optimization true, Expressions true, Deforming true
+  Timing: Generation 3.320 ms, Inlining 4.728 ms, Optimization 400.111 ms, Emission 329.462 ms, Total 737.620 ms
+Execution Time: 739.270 ms
+filters
+Result  (cost=1.02..1.03 rows=1 width=16) (actual time=0.053..0.054 rows=1 loops=1)
+  Buffers: shared hit=4
+  InitPlan 1 (returns $0)
+    ->  Limit  (cost=0.14..0.51 rows=1 width=8) (actual time=0.031..0.031 rows=1 loops=1)
+          Buffers: shared hit=2
+          ->  Index Only Scan using electricity_sensor_readings_hourly_pkey on electricity_sensor_readings_hourly  (cost=0.14..50.58 rows=139 width=8) (actual time=0.030..0.030 rows=1 loops=1)
+                Index Cond: (bucket_start IS NOT NULL)
+                Heap Fetches: 1
+                Buffers: shared hit=2
+  InitPlan 2 (returns $1)
+    ->  Limit  (cost=0.14..0.51 rows=1 width=8) (actual time=0.019..0.019 rows=1 loops=1)
+          Buffers: shared hit=2
+          ->  Index Only Scan Backward using electricity_sensor_readings_hourly_pkey on electricity_sensor_readings_hourly electricity_sensor_readings_hourly_1  (cost=0.14..50.58 rows=139 width=8) (actual time=0.019..0.019 rows=1 loops=1)
+                Index Cond: (bucket_start IS NOT NULL)
+                Heap Fetches: 1
+                Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=122 read=1
+Planning Time: 0.704 ms
+Execution Time: 0.164 ms
+seven filters ms median/min/max 5084.634749999964 4463.797004000071 10018.674408999914
+filter medians [711.291, 1034.84, 780.696, 906.52, 880.581, 721.771, 0.371]
+idle ms median/min/max 15.335222000089743 9.649738000007346 34.901473999980226
+idle connections per run 2.0 median ms 4.030193999938092
+claim and dry-run ms median/min/max 68.56401250001909 46.74797200004832 142.732308000177
+claim and dry-run connections per run 4.0 median ms 4.259754500026247
+two periods ms median/min/max 21.11027599994486 17.473960999950577 38.25246199994581
+two periods connections per run 2.0 median ms 3.8570965000417345
+hourly
+Merge Left Join  (cost=10696.11..10700.76 rows=609 width=552) (actual time=17724.318..17725.325 rows=1152 loops=1)
+  Merge Cond: ((hourly.bucket_start = h.bucket_start) AND (hourly.sensor_name = h.sensor_name))
+  Buffers: shared hit=5735, temp read=32530 written=50081
+  CTE distinct_readings
+    ->  Unique  (cost=10375.37..10375.48 rows=9 width=680) (actual time=1937.928..2937.662 rows=829440 loops=1)
+          Buffers: shared hit=5735, temp read=6103 written=6126
+          ->  Sort  (cost=10375.37..10375.39 rows=9 width=680) (actual time=1937.892..2522.536 rows=912384 loops=1)
+                Sort Key: (timezone('Europe/Moscow'::text, customer."время")), customer.meter_id, (CASE WHEN (((customer.power_kw * '1000'::numeric))::text = ANY ('{NaN,Infinity,-Infinity}'::text[])) THEN NULL::numeric ELSE (customer.power_kw * '1000'::numeric) END), (CASE WHEN (((customer.voltage * '1'::numeric))::text = ANY ('{NaN,Infinity,-Infinity}'::text[])) THEN NULL::numeric ELSE (customer.voltage * '1'::numeric) END)
+                Sort Method: external merge  Disk: 34304kB
+                Buffers: shared hit=5735, temp read=6103 written=6126
+                ->  Gather  (cost=1000.00..10375.23 rows=9 width=680) (actual time=0.578..956.817 rows=912384 loops=1)
+                      Workers Planned: 2
+                      Workers Launched: 2
+                      Buffers: shared hit=5732
+                      ->  Parallel Seq Scan on customer  (cost=0.00..9374.33 rows=4 width=680) (actual time=0.117..933.375 rows=304128 loops=3)
+                            Filter: ((meter_id IS NOT NULL) AND ("время" >= '2026-10-15 00:00:00'::timestamp without time zone) AND ("время" < '2026-10-16 00:00:00'::timestamp without time zone) AND (timezone('Europe/Moscow'::text, "время") >= '2026-10-14 21:00:00+00'::timestamp with time zone) AND (timezone('Europe/Moscow'::text, "время") < '2026-10-15 21:00:00+00'::timestamp with time zone))
+                            Buffers: shared hit=5732
+  CTE normalized
+    ->  CTE Scan on distinct_readings  (cost=0.00..0.63 rows=9 width=360) (actual time=1937.966..4457.230 rows=829440 loops=1)
+          Buffers: shared hit=5735, temp read=6103 written=10013
+  CTE unique_readings
+    ->  HashAggregate  (cost=0.45..0.76 rows=9 width=360) (actual time=5794.088..9207.254 rows=829440 loops=1)
+          Group Key: normalized.ts, normalized.sensor_name
+          Batches: 517  Memory Usage: 4265kB  Disk Usage: 54624kB
+          Buffers: shared hit=5735, temp read=16125 written=29481
+          ->  CTE Scan on normalized  (cost=0.00..0.18 rows=9 width=360) (actual time=1937.968..5119.408 rows=829440 loops=1)
+                Buffers: shared hit=5735, temp read=6103 written=13900
+  CTE energy
+    ->  HashAggregate  (cost=218.18..227.18 rows=600 width=104) (actual time=4113.504..4113.881 rows=1152 loops=1)
+          Group Key: hour.hour, timed.sensor_name
+          Batches: 1  Memory Usage: 833kB
+          Buffers: temp read=6472 written=2599
+          ->  Nested Loop  (cost=0.34..60.68 rows=3000 width=88) (actual time=1350.674..3138.632 rows=760320 loops=1)
+                Buffers: temp read=6472 written=2599
+                ->  Subquery Scan on timed  (cost=0.32..0.66 rows=3 width=80) (actual time=1350.598..2137.363 rows=760320 loops=1)
+                      Filter: ((timed.active_power_w_avg IS NOT NULL) AND (LEAST((timed.ts + '00:00:05'::interval), COALESCE(timed.next_ts, '2026-10-15 21:00:00+00'::timestamp with time zone), '2026-10-15 21:00:00+00'::timestamp with time zone) > timed.ts))
+                      Rows Removed by Filter: 69120
+                      Buffers: temp read=6472 written=2599
+                      ->  WindowAgg  (cost=0.32..0.50 rows=9 width=368) (actual time=1350.593..2043.429 rows=829440 loops=1)
+                            Buffers: temp read=6472 written=2599
+                            ->  Sort  (cost=0.32..0.35 rows=9 width=72) (actual time=1350.535..1595.258 rows=829440 loops=1)
+                                  Sort Key: unique_readings.sensor_name, unique_readings.ts
+                                  Sort Method: external merge  Disk: 20672kB
+                                  Buffers: temp read=6472 written=2599
+                                  ->  CTE Scan on unique_readings  (cost=0.00..0.18 rows=9 width=72) (actual time=0.031..227.189 rows=829440 loops=1)
+                                        Buffers: temp read=3888 written=1
+                ->  Function Scan on generate_series hour  (cost=0.02..10.02 rows=1000 width=8) (actual time=0.001..0.001 rows=1 loops=760320)
+  CTE hourly
+    ->  HashAggregate  (cost=1.91..2.75 rows=9 width=480) (actual time=13601.953..13604.792 rows=1152 loops=1)
+          Group Key: date_trunc('hour'::text, windows.window_start, 'Europe/Moscow'::text), windows.sensor_name
+          Batches: 1  Memory Usage: 3673kB
+          Buffers: shared hit=5735, temp read=26058 written=47482
+          ->  Subquery Scan on windows  (cost=0.83..1.37 rows=9 width=480) (actual time=10845.817..13185.912 rows=414720 loops=1)
+                Buffers: shared hit=5735, temp read=26058 written=47482
+                ->  HashAggregate  (cost=0.83..1.26 rows=9 width=480) (actual time=10845.766..12957.268 rows=414720 loops=1)
+                      Group Key: to_timestamp((floor((date_part('epoch'::text, unique_readings_1.ts) / '10'::double precision)) * '10'::double precision)), unique_readings_1.sensor_name
+                      Batches: 452  Memory Usage: 4265kB  Disk Usage: 53728kB
+                      Buffers: shared hit=5735, temp read=26058 written=47482
+                      ->  CTE Scan on unique_readings unique_readings_1  (cost=0.00..0.29 rows=9 width=360) (actual time=5794.254..10084.245 rows=829440 loops=1)
+                            Buffers: shared hit=5735, temp read=16125 written=33368
+  ->  Sort  (cost=88.99..90.51 rows=609 width=104) (actual time=17722.352..17722.442 rows=1152 loops=1)
+        Sort Key: hourly.bucket_start, hourly.sensor_name
+        Sort Method: quicksort  Memory: 139kB
+        Buffers: shared hit=5735, temp read=32530 written=50081
+        ->  Hash Right Join  (cost=45.67..60.82 rows=609 width=104) (actual time=17721.426..17721.731 rows=1152 loops=1)
+              Hash Cond: ((e.bucket_start = hourly.bucket_start) AND (e.sensor_name = hourly.sensor_name))
+              Buffers: shared hit=5735, temp read=32530 written=50081
+              ->  CTE Scan on energy e  (cost=0.00..12.00 rows=600 width=104) (actual time=0.000..0.072 rows=1152 loops=1)
+              ->  Hash  (cost=36.54..36.54 rows=609 width=40) (actual time=17721.407..17721.429 rows=1152 loops=1)
+                    Buckets: 2048 (originally 1024)  Batches: 1 (originally 1)  Memory Usage: 65kB
+                    Buffers: shared hit=5735, temp read=32530 written=50081
+                    ->  HashAggregate  (cost=24.36..30.45 rows=609 width=40) (actual time=17721.130..17721.244 rows=1152 loops=1)
+                          Group Key: hourly.bucket_start, hourly.sensor_name
+                          Batches: 1  Memory Usage: 129kB
+                          Buffers: shared hit=5735, temp read=32530 written=50081
+                          ->  Append  (cost=0.00..21.31 rows=609 width=40) (actual time=13601.960..17720.430 rows=2304 loops=1)
+                                Buffers: shared hit=5735, temp read=32530 written=50081
+                                ->  CTE Scan on hourly  (cost=0.00..0.18 rows=9 width=40) (actual time=13601.958..13606.008 rows=1152 loops=1)
+                                      Buffers: shared hit=5735, temp read=26058 written=47482
+                                ->  CTE Scan on energy  (cost=0.00..12.00 rows=600 width=40) (actual time=4113.507..4114.275 rows=1152 loops=1)
+                                      Buffers: temp read=6472 written=2599
+  ->  Sort  (cost=0.32..0.35 rows=9 width=480) (actual time=1.945..1.982 rows=1152 loops=1)
+        Sort Key: h.bucket_start, h.sensor_name
+        Sort Method: quicksort  Memory: 355kB
+        ->  CTE Scan on hourly h  (cost=0.00..0.18 rows=9 width=480) (actual time=0.003..0.291 rows=1152 loops=1)
+Planning:
+  Buffers: shared hit=70
+Planning Time: 3.372 ms
+Execution Time: 17747.155 ms
+quality
+Aggregate  (cost=9279.72..9279.73 rows=1 width=48) (actual time=1133.161..1133.227 rows=1 loops=1)
+  Buffers: shared hit=5869, temp read=4664 written=5044
+  ->  WindowAgg  (cost=8953.78..9209.80 rows=1748 width=48) (actual time=209.142..819.494 rows=912384 loops=1)
+        Buffers: shared hit=5862, temp read=3799 written=3820
+        ->  Gather Merge  (cost=8953.78..9157.36 rows=1748 width=48) (actual time=209.132..414.260 rows=912384 loops=1)
+              Workers Planned: 2
+              Workers Launched: 2
+              Buffers: shared hit=5862, temp read=3799 written=3820
+              ->  Sort  (cost=7953.75..7955.57 rows=728 width=48) (actual time=204.330..265.576 rows=304128 loops=3)
+                    Sort Key: customer.meter_id, (timezone('Europe/Moscow'::text, customer."время"))
+                    Sort Method: external merge  Disk: 10368kB
+                    Buffers: shared hit=5862, temp read=3799 written=3820
+                    Worker 0:  Sort Method: external merge  Disk: 10944kB
+                    Worker 1:  Sort Method: external merge  Disk: 9080kB
+                    ->  Parallel Seq Scan on customer  (cost=0.00..7919.14 rows=728 width=48) (actual time=0.089..97.268 rows=304128 loops=3)
+                          Filter: (("время" >= '2026-10-15 00:00:00'::timestamp without time zone) AND ("время" < '2026-10-16 00:00:00'::timestamp without time zone))
+                          Buffers: shared hit=5732
+Planning:
+  Buffers: shared hit=6
+Planning Time: 0.220 ms
+Execution Time: 1135.130 ms
+{"source_rows": 912384, "new_query_seconds": 29.135, "sql_output_rows": 1152, "dry_run_seconds": 12.751, "hourly_rows": 1176, "daily_rows": 49}
+{"source_rows": 912384, "new_query_seconds": 10.573, "sql_output_rows": 1152, "dry_run_seconds": 11.834, "hourly_rows": 1176, "daily_rows": 49}
+{"source_rows": 912384, "new_query_seconds": 10.557, "sql_output_rows": 1152, "dry_run_seconds": 12.268, "hourly_rows": 1176, "daily_rows": 49}
+{"source_rows": 912384, "new_query_seconds": 10.919, "sql_output_rows": 1152, "dry_run_seconds": 11.851, "hourly_rows": 1176, "daily_rows": 49}
+writer ms {'hourly': [10567.29, 10394.885, 10549.032, 10619.442, 10701.442, 10408.848], 'quality': [1361.339, 1442.745, 1360.577]}
+
+periods
+Aggregate  (cost=8.38..8.40 rows=1 width=184) (actual time=0.184..0.185 rows=1 loops=1)
+  Buffers: shared hit=10
+  CTE filtered
+    ->  Index Scan using electricity_sensor_readings_hourly_pkey on electricity_sensor_readings_hourly a_1  (cost=0.14..8.17 rows=1 width=120) (actual time=0.017..0.026 rows=24 loops=1)
+          Index Cond: ((bucket_start >= '2026-10-14 21:00:00+00'::timestamp with time zone) AND (bucket_start < '2026-10-15 21:00:00+00'::timestamp with time zone))
+          Filter: (sensor_name = ANY ('{"Meter A"}'::text[]))
+          Buffers: shared hit=2
+  CTE meter_scope
+    ->  Aggregate  (cost=0.02..0.03 rows=1 width=8) (actual time=0.070..0.070 rows=1 loops=1)
+          Buffers: shared hit=8
+          ->  CTE Scan on filtered  (cost=0.00..0.02 rows=1 width=32) (actual time=0.000..0.002 rows=24 loops=1)
+  ->  HashAggregate  (cost=0.10..0.13 rows=1 width=104) (actual time=0.151..0.168 rows=24 loops=1)
+        Group Key: a.bucket_start
+        Batches: 1  Memory Usage: 32kB
+        Buffers: shared hit=10
+        InitPlan 3 (returns $2)
+          ->  CTE Scan on meter_scope  (cost=0.00..0.02 rows=1 width=8) (actual time=0.070..0.071 rows=1 loops=1)
+                Buffers: shared hit=8
+        InitPlan 4 (returns $3)
+          ->  CTE Scan on meter_scope meter_scope_1  (cost=0.00..0.02 rows=1 width=8) (actual time=0.000..0.000 rows=1 loops=1)
+        ->  CTE Scan on filtered a  (cost=0.00..0.02 rows=1 width=88) (actual time=0.019..0.034 rows=24 loops=1)
+              Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=166
+Planning Time: 1.129 ms
+Execution Time: 0.332 ms
+Aggregate  (cost=8.38..8.40 rows=1 width=184) (actual time=0.018..0.019 rows=1 loops=1)
+  Buffers: shared hit=1
+  CTE filtered
+    ->  Index Scan using electricity_sensor_readings_hourly_pkey on electricity_sensor_readings_hourly a_1  (cost=0.14..8.17 rows=1 width=120) (actual time=0.013..0.013 rows=0 loops=1)
+          Index Cond: ((bucket_start >= '2026-10-15 21:00:00+00'::timestamp with time zone) AND (bucket_start < '2026-10-16 21:00:00+00'::timestamp with time zone))
+          Filter: (sensor_name = ANY ('{"Meter A"}'::text[]))
+          Buffers: shared hit=1
+  CTE meter_scope
+    ->  Aggregate  (cost=0.02..0.03 rows=1 width=8) (never executed)
+          ->  CTE Scan on filtered  (cost=0.00..0.02 rows=1 width=32) (never executed)
+  ->  HashAggregate  (cost=0.10..0.13 rows=1 width=104) (actual time=0.014..0.015 rows=0 loops=1)
+        Group Key: a.bucket_start
+        Batches: 1  Memory Usage: 24kB
+        Buffers: shared hit=1
+        InitPlan 3 (returns $2)
+          ->  CTE Scan on meter_scope  (cost=0.00..0.02 rows=1 width=8) (never executed)
+        InitPlan 4 (returns $3)
+          ->  CTE Scan on meter_scope meter_scope_1  (cost=0.00..0.02 rows=1 width=8) (never executed)
+        ->  CTE Scan on filtered a  (cost=0.00..0.02 rows=1 width=88) (actual time=0.014..0.014 rows=0 loops=1)
+              Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=166
+Planning Time: 1.178 ms
+Execution Time: 0.255 ms

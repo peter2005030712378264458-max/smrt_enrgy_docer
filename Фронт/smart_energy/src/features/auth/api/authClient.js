@@ -24,41 +24,29 @@ export async function refreshAccessToken() {
   return refreshPromise
 }
 
-export async function apiRequest(path, options = {}, retry = true) {
-  const headers = new Headers(options.headers ?? {})
-  const accessToken = getAccessToken()
-
-  if (accessToken) {
-    headers.set('Authorization', `Bearer ${accessToken}`)
+export async function authorizedRequest(path, options = {}, { retry = true, propagateRefreshError = false } = {}) {
+  const send = token => {
+    const headers = new Headers(options.headers)
+    if (token) headers.set('Authorization', 'Bearer ' + token)
+    return fetch(buildApiUrl(path), { ...options, headers, credentials: 'include' })
   }
+  const token = getAccessToken()
+  const response = await send(token)
+  if (response.status !== 401 || !retry) return response
 
-  const response = await fetch(buildApiUrl(`${API_BASE}${path}`), {
-    ...options,
-    headers,
-    credentials: 'include',
-  })
-
-  if (response.status !== 401 || !retry || path === '/refresh/') {
-    return response
-  }
-
+  options.signal?.throwIfAborted()
   try {
-    await refreshAccessToken()
-  } catch {
+    // A concurrent request might have already refreshed this token.
+    if (!getAccessToken() || token === getAccessToken()) await refreshAccessToken()
+  } catch (error) {
+    if (propagateRefreshError) throw error
     clearAccessToken()
     return response
   }
+  options.signal?.throwIfAborted()
+  return send(getAccessToken())
+}
 
-  const nextHeaders = new Headers(options.headers ?? {})
-  const nextAccessToken = getAccessToken()
-
-  if (nextAccessToken) {
-    nextHeaders.set('Authorization', `Bearer ${nextAccessToken}`)
-  }
-
-  return fetch(buildApiUrl(`${API_BASE}${path}`), {
-    ...options,
-    headers: nextHeaders,
-    credentials: 'include',
-  })
+export function apiRequest(path, options = {}, retry = true) {
+  return authorizedRequest(API_BASE + path, options, { retry: retry && path !== '/refresh/' })
 }

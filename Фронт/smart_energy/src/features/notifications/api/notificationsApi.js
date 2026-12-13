@@ -1,22 +1,14 @@
-import { refreshAccessToken } from '../../auth/api/authClient.js'
-import { getAccessToken } from '../../auth/model/authStore.js'
-import { buildApiUrl } from '../../../shared/api/config.js'
+import { authorizedRequest } from '../../auth/api/authClient.js'
 
 // Общая отправка запросов вкладки: настройки, отчёты, список счётчиков и расчёт.
 export async function notificationsRequest(path, payload, retry = true, method = 'PATCH', signal) {
-  // Прикладываем токен вошедшего пользователя.
-  const headers = { Authorization: `Bearer ${getAccessToken() ?? ''}` }
+  const headers = {}
   if (payload !== undefined) headers['Content-Type'] = 'application/json'
   // Без данных делаем GET; с данными — PATCH или явно переданный метод.
-  const response = await fetch(buildApiUrl(`/notifications/${path}`), {
-    method: payload === undefined ? 'GET' : method, headers, credentials: 'include',
+  const response = await authorizedRequest(`/notifications/${path}`, {
+    method: payload === undefined ? 'GET' : method, headers,
     body: payload === undefined ? undefined : JSON.stringify(payload), signal,
-  })
-  // Если токен истёк, один раз обновляем его и повторяем тот же запрос.
-  if (response.status === 401 && retry) {
-    await refreshAccessToken()
-    return notificationsRequest(path, payload, false, method, signal)
-  }
+  }, { retry, propagateRefreshError: true })
   const data = await response.json().catch(() => ({}))
   // Ошибку сервера передаём странице, чтобы показать её рядом с формой.
   if (!response.ok) {

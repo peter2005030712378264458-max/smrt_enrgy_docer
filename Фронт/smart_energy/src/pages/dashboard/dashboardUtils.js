@@ -257,7 +257,10 @@ export function buildPowerStats(points, summary) {
   }
 }
 
-export function buildSummaryFromTimeseries(points, filters) {
+export function buildSummaryFromTimeseries(points) {
+  const count = points[0]?.total_meters
+  const devicesCount = Number.isSafeInteger(count) && count > 0 &&
+    points.every(point => point.total_meters === count) ? count : null
   const timeline = buildPowerSeries(points)
   const values = timeline.map(point => point.kw).filter(value => value !== null)
   const energyValues = points.map(point => knownNumber(point.energy_kwh))
@@ -269,7 +272,7 @@ export function buildSummaryFromTimeseries(points, filters) {
   if (!values.length) {
     return {
       points: points.length,
-      devices_count: filters?.devices?.length ?? 0,
+      devices_count: devicesCount,
       date_from: timeline[0]?.timestamp ?? null,
       date_to: timeline.at(-1)?.timestamp ?? null,
       total_energy_kwh: null,
@@ -286,7 +289,7 @@ export function buildSummaryFromTimeseries(points, filters) {
   const sum = values.reduce((total, value) => total + value, 0)
   return {
     points: points.length,
-    devices_count: filters?.devices?.length ?? 0,
+    devices_count: devicesCount,
     date_from: timeline[0]?.timestamp ?? null,
     date_to: timeline.at(-1)?.timestamp ?? null,
     total_energy_kwh: totalEnergy,

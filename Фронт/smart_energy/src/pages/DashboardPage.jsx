@@ -49,6 +49,7 @@ function SidebarIcon({ id }) {
 function DashboardPage() {
   const { currentUser, onLogout, preview = false } = useOutletContext()
   const [filters, setFilters] = useState(null)
+  const [failures, setFailures] = useState({})
   const [summary, setSummary] = useState(null)
   const [timeseries, setTimeseries] = useState([])
   const [topDevices, setTopDevices] = useState([])
@@ -113,24 +114,30 @@ function DashboardPage() {
     async function loadDashboardData() {
       setLoading(true)
       try {
-        const [summaryResult, timeseriesResult, topDevicesResult, roomLoadsResult] = await Promise.allSettled([
+        const [summaryResult, timeseriesResult, topDevicesResult, roomLoadsResult, detailResult] = await Promise.allSettled([
           getDashboardSummary(queryParams),
           getDashboardTimeseries({ ...queryParams, metric: 'active_power_w_avg' }),
           getTopDevices(queryParams),
           getRoomLoads(queryParams),
+          selectedDataName !== 'all' ? getDeviceDetail(selectedDataName, queryParams) : null,
         ])
         const nextTimeseries = timeseriesResult.status === 'fulfilled' ? timeseriesResult.value : { points: [] }
         const nextTopDevices = topDevicesResult.status === 'fulfilled' ? topDevicesResult.value : []
         const nextRoomLoads = roomLoadsResult.status === 'fulfilled' ? roomLoadsResult.value : []
-        const nextSummary = summaryResult.status === 'fulfilled' && summaryResult.value ? summaryResult.value : buildSummaryFromTimeseries(nextTimeseries.points ?? [], filters, queryParams)
-        const nextDeviceDetail = selectedDataName !== 'all' ? await getDeviceDetail(selectedDataName, queryParams) : null
+        const nextSummary = summaryResult.status === 'fulfilled' && summaryResult.value ? summaryResult.value : buildSummaryFromTimeseries(nextTimeseries.points ?? [])
         if (active) {
           setSummary(nextSummary)
           setTimeseries(nextTimeseries.points ?? [])
           setTopDevices(nextTopDevices ?? [])
           setRoomLoads(nextRoomLoads ?? [])
-          setDeviceDetail(nextDeviceDetail)
-          setError(timeseriesResult.status === 'rejected' || topDevicesResult.status === 'rejected' ? 'Не удалось загрузить часть данных дашборда' : '')
+          setDeviceDetail(detailResult.value ?? null)
+          setError(detailResult.status === 'rejected' ? 'Не удалось загрузить связи счётчика' : '')
+          setFailures({
+            summary: summaryResult.status === 'rejected',
+            timeseries: timeseriesResult.status === 'rejected',
+            top: topDevicesResult.status === 'rejected',
+            rooms: roomLoadsResult.status === 'rejected',
+          })
         }
       } catch (requestError) {
         if (active) setError(requestError.message)
@@ -230,7 +237,7 @@ function DashboardPage() {
   }
 
   const pageContext = {
-    filters, summary, timeseries, topDevices, roomLoads, deviceDetail,
+    filters, failures, summary, timeseries, topDevices, roomLoads, deviceDetail,
     selectedDataName, selectedRoom, selectedConsumerClass, period, selectedDate, availableDates, powerStats, selectedDeviceLabel, queryParams,
     analyticsPeriod1From, analyticsPeriod1To, analyticsPeriod2From, analyticsPeriod2To, analyticsAlpha, analyticsAlternative, analyticsResult, analyticsLoading, analyticsError,
     resetDependentFilters, setSelectedDataName, setSelectedRoom, setSelectedConsumerClass, setPeriod, setSelectedDate,

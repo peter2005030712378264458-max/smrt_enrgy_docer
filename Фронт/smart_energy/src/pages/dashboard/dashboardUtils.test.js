@@ -109,3 +109,15 @@ test('available energy sums known contributions and all unknown remains NULL', (
   assert.equal(buildSummaryFromTimeseries(make([0, null]), null).available_energy_kwh, 0)
   assert.equal(buildSummaryFromTimeseries(make([2, null, 3]), null).total_energy_kwh, null)
 })
+
+test('fallback uses only consistent meter counts within the selected range', () => {
+  const filters = { devices: [{ data_name: 'A' }, { data_name: 'B' }] }
+  const count = (...counts) => buildSummaryFromTimeseries(counts.map((total_meters, i) => ({
+    timestamp: at(i), value: i ? 0 : null, total_meters,
+  })), filters).devices_count
+  assert.equal(count(1), 1)
+  assert.equal(count(1, 1), 1)
+  for (const counts of [[], [undefined], [1, undefined], [1, 2], [-1], [1.5], [null]]) {
+    assert.equal(count(...counts), null)
+  }
+})

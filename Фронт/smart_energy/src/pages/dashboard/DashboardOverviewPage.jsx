@@ -17,6 +17,7 @@ import {
 export default function DashboardOverviewPage() {
   const {
     filters,
+    failures,
     summary,
     timeseries,
     topDevices,
@@ -96,6 +97,7 @@ export default function DashboardOverviewPage() {
         </div>
       </header>
 
+      {failures.summary && <div className="energy-alert" role="alert">Сводка недоступна. Показаны доступные данные графика.</div>}
       {summary?.unverified_rows > 0 && <div className="energy-alert" role="status">
         В выборке есть непроверенная история: {formatNumber(summary.unverified_rows, 0)} агрегатов.
         Её энергия и средние без достоверного числа измерений не считаются подтверждёнными.
@@ -140,12 +142,12 @@ export default function DashboardOverviewPage() {
           <div className="energy-panel__head"><div><h2>Динамика активной мощности</h2><p>{coverage.isPartial
             ? 'Сумма мощности доступных счётчиков; отсутствующие данные показаны как пропуски'
             : 'Почасовая, посуточная или понедельная агрегация по выбранному периоду'}</p></div></div>
-          <div className="energy-chart-wrap"><PowerTrendChart points={timeseries} granularity={queryParams.granularity} /></div>
+          <div className="energy-chart-wrap">{failures.timeseries ? <div role="alert">Не удалось загрузить график мощности</div> : <PowerTrendChart points={timeseries} granularity={queryParams.granularity} />}</div>
         </article>
         <article className="energy-panel">
           <div className="energy-panel__head compact"><div><h2>Топ счетчиков</h2><p>По суммарной энергии в выбранном периоде</p></div></div>
           <div className="energy-event-list">
-            {rankedDevices.length ? rankedDevices.slice(0, 6).map((device, index) => (
+            {failures.top ? <div role="alert">Не удалось загрузить рейтинг счётчиков</div> : rankedDevices.length ? rankedDevices.slice(0, 6).map((device, index) => (
               <article className="energy-event-item" key={device.data_name}>
                 <div className="energy-event-item__time">#{index + 1}</div>
                 <div className="energy-event-item__body"><div className="energy-event-item__title">{getDeviceLabel(device)}</div><div className="energy-event-item__text">{formatNumber(device.energy_kwh, 0)} кВт·ч · максимум {formatNumber(device.max_power_kw)} кВт</div></div>
@@ -160,7 +162,7 @@ export default function DashboardOverviewPage() {
       <section className="energy-content-grid energy-content-grid--secondary">
         <article className="energy-panel">
           <div className="energy-panel__head compact"><div><h2>Потребление по помещениям</h2><p>Помещения, связанные со счетчиками через справочники</p></div></div>
-          <RoomConsumptionChart rooms={roomLoads} />
+          {failures.rooms ? <div role="alert">Не удалось загрузить потребление по помещениям</div> : <RoomConsumptionChart rooms={roomLoads} />}
         </article>
         <article className="energy-panel">
           <div className="energy-panel__head compact"><div><h2>Краткая сводка</h2><p>Параметры выбранной выборки из базы</p></div></div>

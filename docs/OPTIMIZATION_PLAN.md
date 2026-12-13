@@ -202,6 +202,8 @@ docker compose -p smart-energy-p004-check -f adapter/tests/compose.yml run --bui
 - **Результат.** Два чистых билда для одной платформы разрешают одинаковые версии. **Риск** — перенести Windows-пакеты в Linux-образ или одновременно обновить несовместимые пакеты.
 - **Приёмка.** Сравнить нормализованный список установленных версий двух сборок. Выполнить штатные тесты Django с WhiteNoise и FastAPI с PostgreSQL. Отдельно проверить раздачу admin CSS/JS при выключенном debug.
 
+13.12.2026. Сняты версии pip freeze локальных Linux-образов workstation backend f6d752cee477 и analytical af19cdd9325b, закреплены в раздельных requirements.txt, используемых Dockerfile. Два docker compose build --no-cache для Linux x86_64 с Python 3.11 дали идентичные отсортированные pip freeze для каждого сервиса (20 и 32 пакета). Выполнены python manage.py test apps.consumption apps.aggregation apps.users apps.notifications (118) с одноразовой PostgreSQL и python -m pytest -q (30). admin_smoke через Nginx и WhiteNoise с DEBUG=0 подтвердил CSS/JS. Повторный запуск docker compose -p smart-energy-refactor -f adapter/tests/compose.yml run --build --rm tests с закреплёнными версиями на Python 3.12 прошёл, 139 + 51 + 67 + 30 тестов и SQL/HTTP проверки. Остаются три предупреждения Starlette. Проверялись версии пакетов, не бинарная идентичность образов.
+
 ## Как сравнивать результаты
 
 1. **База сравнения.** Для каждого изменения записать ревизию до и после, сценарий, версии Python/Node/PostgreSQL, режим энергии, число приборов, строк и дней, сетевой маршрут и состояние кэша. Использовать одну фикстуру и одинаковые настройки. Сначала проверить значения и форму ответа, затем время. Сравнение новых и прежних ответов допускает только явно описанные в задаче исправления.

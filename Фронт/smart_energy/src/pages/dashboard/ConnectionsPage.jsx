@@ -1,8 +1,24 @@
+import { useState, useEffect } from 'react'
+import { getDeviceDetail } from '../../features/dashboard/api/dashboardApi.js'
 import { useOutletContext } from 'react-router'
 import { getDeviceLabel, textOrFallback } from './dashboardUtils.js'
 
 export default function ConnectionsPage() {
-  const { filters, selectedDataName, deviceDetail, resetDependentFilters } = useOutletContext()
+  const { filters, selectedDataName, resetDependentFilters } = useOutletContext()
+
+  const [result, setResult] = useState(null)
+  useEffect(() => {
+    if (selectedDataName === 'all') return
+    const controller = new AbortController()
+    const { signal } = controller
+    getDeviceDetail(selectedDataName, { include_summary: '0' }, signal).then(
+      data => { if (!signal.aborted) setResult({ name: selectedDataName, data }) },
+      error => { if (!signal.aborted) setResult({ name: selectedDataName, error }) },
+    )
+    return () => controller.abort()
+  }, [selectedDataName])
+  const current = result?.name === selectedDataName ? result : null
+  const deviceDetail = current?.data
 
   return (
     <section className="energy-view active">
@@ -21,7 +37,7 @@ export default function ConnectionsPage() {
 
       {selectedDataName === 'all' ? (
         <section className="energy-panel"><div className="energy-panel__head compact"><div><h2>Выберите счетчик</h2><p>После выбора появятся связанные помещения из базы.</p></div></div></section>
-      ) : (
+      ) : !current ? <p role="status">Загружаем связи…</p> : current.error ? <p role="alert">{current.error.message}</p> : (
         <section className="energy-content-grid">
           <article className="energy-panel">
             <div className="energy-panel__head compact"><div><h2>Помещения</h2><p>{deviceDetail?.consumers?.length ?? 0} записей</p></div></div>

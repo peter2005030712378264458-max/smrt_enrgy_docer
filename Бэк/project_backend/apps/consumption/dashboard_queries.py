@@ -948,7 +948,7 @@ def get_device_detail(request, data_name):
             return None
 
         summary_request = _RequestProxy(request, data_name)
-        summary = get_summary(summary_request)
+        summary = None if request.query_params.get("include_summary") == "0" else get_summary(summary_request)
         breakers = rows_to_dicts(
             connection.execute(
                 f"""

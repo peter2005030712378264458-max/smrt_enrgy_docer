@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Outlet, useOutletContext } from 'react-router'
-import {
-  getDashboardFilters,
-  getDashboardSummary,
-  getDashboardTimeseries,
-  getDeviceDetail,
-  getRoomLoads,
-  getTopDevices,
-} from '../features/dashboard/api/dashboardApi.js'
+import { getDashboardFilters } from '../features/dashboard/api/dashboardApi.js'
 import { getPeriodComparison } from '../features/analytics/api/analyticsApi.js'
 import { ROUTES } from '../app/routes.js'
 import ThemeToggle from '../shared/theme/ThemeToggle.jsx'
@@ -16,8 +9,6 @@ import {
   buildAvailableDates,
   buildDashboardParams,
   buildDefaultAnalyticsPeriods,
-  buildPowerStats,
-  buildSummaryFromTimeseries,
   getDeviceLabel,
   normalizeFilters,
   validateAnalyticsPeriods,
@@ -49,12 +40,6 @@ function SidebarIcon({ id }) {
 function DashboardPage() {
   const { currentUser, onLogout, preview = false } = useOutletContext()
   const [filters, setFilters] = useState(null)
-  const [failures, setFailures] = useState({})
-  const [summary, setSummary] = useState(null)
-  const [timeseries, setTimeseries] = useState([])
-  const [topDevices, setTopDevices] = useState([])
-  const [roomLoads, setRoomLoads] = useState([])
-  const [deviceDetail, setDeviceDetail] = useState(null)
   const [selectedDataName, setSelectedDataName] = useState('all')
   const [selectedRoom, setSelectedRoom] = useState('all')
   const [selectedConsumerClass, setSelectedConsumerClass] = useState('all')
@@ -84,7 +69,6 @@ function DashboardPage() {
   const userName = getUserName(currentUser)
   const availableDates = useMemo(() => buildAvailableDates(filters?.date_range), [filters?.date_range])
   const queryParams = useMemo(() => buildDashboardParams({ selectedDataName, selectedRoom, selectedConsumerClass, period, dateRange: filters?.date_range, selectedDate }), [filters?.date_range, period, selectedConsumerClass, selectedDataName, selectedDate, selectedRoom])
-  const powerStats = useMemo(() => buildPowerStats(timeseries, summary), [summary, timeseries])
   const selectedDeviceLabel = selectedDataName === 'all' ? 'Все счетчики' : getDeviceLabel(filters?.devices.find((device) => device.data_name === selectedDataName), selectedDataName)
 
   useEffect(() => {
@@ -95,6 +79,7 @@ function DashboardPage() {
         if (active) {
           setFilters(normalizeFilters(nextFilters))
           setSelectedDate(buildAvailableDates(nextFilters.date_range).at(-1) ?? '')
+          setLoading(false)
           setError('')
         }
       } catch (requestError) {
@@ -107,47 +92,6 @@ function DashboardPage() {
     loadFilters()
     return () => { active = false }
   }, [])
-
-  useEffect(() => {
-    if (!filters || (period !== 'all' && !selectedDate)) return undefined
-    let active = true
-    async function loadDashboardData() {
-      setLoading(true)
-      try {
-        const [summaryResult, timeseriesResult, topDevicesResult, roomLoadsResult, detailResult] = await Promise.allSettled([
-          getDashboardSummary(queryParams),
-          getDashboardTimeseries({ ...queryParams, metric: 'active_power_w_avg' }),
-          getTopDevices(queryParams),
-          getRoomLoads(queryParams),
-          selectedDataName !== 'all' ? getDeviceDetail(selectedDataName, queryParams) : null,
-        ])
-        const nextTimeseries = timeseriesResult.status === 'fulfilled' ? timeseriesResult.value : { points: [] }
-        const nextTopDevices = topDevicesResult.status === 'fulfilled' ? topDevicesResult.value : []
-        const nextRoomLoads = roomLoadsResult.status === 'fulfilled' ? roomLoadsResult.value : []
-        const nextSummary = summaryResult.status === 'fulfilled' && summaryResult.value ? summaryResult.value : buildSummaryFromTimeseries(nextTimeseries.points ?? [])
-        if (active) {
-          setSummary(nextSummary)
-          setTimeseries(nextTimeseries.points ?? [])
-          setTopDevices(nextTopDevices ?? [])
-          setRoomLoads(nextRoomLoads ?? [])
-          setDeviceDetail(detailResult.value ?? null)
-          setError(detailResult.status === 'rejected' ? 'Не удалось загрузить связи счётчика' : '')
-          setFailures({
-            summary: summaryResult.status === 'rejected',
-            timeseries: timeseriesResult.status === 'rejected',
-            top: topDevicesResult.status === 'rejected',
-            rooms: roomLoadsResult.status === 'rejected',
-          })
-        }
-      } catch (requestError) {
-        if (active) setError(requestError.message)
-      } finally {
-        if (active) setLoading(false)
-      }
-    }
-    loadDashboardData()
-    return () => { active = false }
-  }, [filters, period, queryParams, selectedDataName, selectedDate])
 
   useEffect(() => {
     if (period !== 'all' && availableDates.length && (!selectedDate || !availableDates.includes(selectedDate))) setSelectedDate(availableDates.at(-1))
@@ -237,8 +181,8 @@ function DashboardPage() {
   }
 
   const pageContext = {
-    filters, failures, summary, timeseries, topDevices, roomLoads, deviceDetail,
-    selectedDataName, selectedRoom, selectedConsumerClass, period, selectedDate, availableDates, powerStats, selectedDeviceLabel, queryParams,
+    filters,
+    selectedDataName, selectedRoom, selectedConsumerClass, period, selectedDate, availableDates, selectedDeviceLabel, queryParams,
     analyticsPeriod1From, analyticsPeriod1To, analyticsPeriod2From, analyticsPeriod2To, analyticsAlpha, analyticsAlternative, analyticsResult, analyticsLoading, analyticsError,
     resetDependentFilters, setSelectedDataName, setSelectedRoom, setSelectedConsumerClass, setPeriod, setSelectedDate,
     setAnalyticsPeriod1From, setAnalyticsPeriod1To, setAnalyticsPeriod2From, setAnalyticsPeriod2To, setAnalyticsAlpha, setAnalyticsAlternative, handleAnalyticsCompare, loadSavedAnalyticsSettings,

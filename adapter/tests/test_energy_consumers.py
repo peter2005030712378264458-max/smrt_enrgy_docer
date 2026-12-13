@@ -367,6 +367,11 @@ def check_missing_row_device_detail(q, request):
             assert response.status_code == 200, response.data
             detail = response.data
             assert detail['device']['data_name'] == meter, detail
+            metadata_request = factory.get('/', {'include_summary': '0'})
+            force_authenticate(metadata_request, user=SimpleNamespace(is_authenticated=True))
+            with patch.object(q, 'get_summary', side_effect=AssertionError('unexpected summary')):
+                metadata = view(metadata_request, data_name=meter)
+            assert metadata.data == {**detail, 'summary': None}
             summary = detail['summary']
             assert summary['devices_count'] == 1, summary
             assert summary['total_energy_kwh'] == full, summary

@@ -1,9 +1,13 @@
+import { useEffect, useState } from 'react'
+import { getDashboardSummary, getDashboardTimeseries, getRoomLoads, getTopDevices } from '../../features/dashboard/api/dashboardApi.js'
 import { useOutletContext } from 'react-router'
 import DeviceAvailabilityPanel from './DeviceAvailabilityPanel.jsx'
 import PowerTrendChart from '../../components/charts/PowerTrendChart.jsx'
 import RoomConsumptionChart from '../../components/charts/RoomConsumptionChart.jsx'
 import DeviceCompletenessCalendar from './DeviceCompletenessCalendar.jsx'
 import {
+  buildPowerStats,
+  buildSummaryFromTimeseries,
   PERIOD_OPTIONS,
   formatDateLabel,
   formatDateTime,
@@ -17,18 +21,12 @@ import {
 export default function DashboardOverviewPage() {
   const {
     filters,
-    failures,
-    summary,
-    timeseries,
-    topDevices,
-    roomLoads,
     selectedDataName,
     selectedRoom,
     selectedConsumerClass,
     period,
     selectedDate,
     availableDates,
-    powerStats,
     selectedDeviceLabel,
     queryParams,
     resetDependentFilters,
@@ -38,6 +36,39 @@ export default function DashboardOverviewPage() {
     setPeriod,
     setSelectedDate,
   } = useOutletContext()
+  const [result, setResult] = useState(null)
+  const ready = Boolean(filters && (period === 'all' || selectedDate))
+  useEffect(() => {
+    if (!ready) return
+    const controller = new AbortController()
+    const { signal } = controller
+    Promise.allSettled([
+      getDashboardSummary(queryParams, signal),
+      getDashboardTimeseries({ ...queryParams, metric: 'active_power_w_avg' }, signal),
+      getTopDevices(queryParams, signal),
+      getRoomLoads(queryParams, signal),
+    ]).then(([summary, series, top, rooms]) => {
+      if (signal.aborted) return
+      const points = series.value?.points ?? []
+      setResult({
+        queryParams,
+        summary: summary.value ?? buildSummaryFromTimeseries(points),
+        timeseries: points,
+        topDevices: top.value ?? [],
+        roomLoads: rooms.value ?? [],
+        failures: {
+          summary: summary.status === 'rejected',
+          timeseries: series.status === 'rejected',
+          top: top.status === 'rejected',
+          rooms: rooms.status === 'rejected',
+        },
+      })
+    })
+    return () => controller.abort()
+  }, [ready, queryParams])
+  const current = result?.queryParams === queryParams ? result : null
+  const { summary, timeseries = [], topDevices = [], roomLoads = [], failures = {} } = current ?? {}
+  const powerStats = buildPowerStats(timeseries, summary)
   const rankedDevices = topDevices.filter(device => device.energy_kwh !== null && device.energy_kwh !== undefined)
   const coverage = powerStats.coverage
   const availableMetersLabel = coverage.minAvailableMeters === coverage.maxAvailableMeters
@@ -97,6 +128,7 @@ export default function DashboardOverviewPage() {
         </div>
       </header>
 
+      {ready && !current && <div role="status">Загружаем показатели…</div>}
       {failures.summary && <div className="energy-alert" role="alert">Сводка недоступна. Показаны доступные данные графика.</div>}
       {summary?.unverified_rows > 0 && <div className="energy-alert" role="status">
         В выборке есть непроверенная история: {formatNumber(summary.unverified_rows, 0)} агрегатов.

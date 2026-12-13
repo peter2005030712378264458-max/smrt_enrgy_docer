@@ -70,26 +70,26 @@ export function getDeviceCompleteness(year, { signal, refresh = false } = {}) {
   return getJson(`/device-completeness/${buildQuery({ year, refresh: refresh ? '1' : '0' })}`, { signal })
 }
 
-export function getDashboardSummary(params) {
-  return getJson(`/summary/${buildQuery(params)}`)
+export function getDashboardSummary(params, signal) {
+  return getJson(`/summary/${buildQuery(params)}`, { signal })
 }
 
-export function getDashboardTimeseries(params) {
-  return getJson(`/timeseries/${buildQuery(params)}`)
+export function getDashboardTimeseries(params, signal) {
+  return getJson(`/timeseries/${buildQuery(params)}`, { signal })
 }
 
-export function getTopDevices(params) {
-  return getJson(`/top-devices/${buildQuery(params)}`)
+export function getTopDevices(params, signal) {
+  return getJson(`/top-devices/${buildQuery(params)}`, { signal })
 }
 
-export function getRoomLoads(params) {
-  return getJson(`/room-loads/${buildQuery(params)}`)
+export function getRoomLoads(params, signal) {
+  return getJson(`/room-loads/${buildQuery(params)}`, { signal })
 }
 
 export function getWeekdayHeatmap(params) {
   return getJson(`/weekday-heatmap/${buildQuery(params)}`)
 }
 
-export function getDeviceDetail(dataName, params) {
-  return getJson(`/devices/${encodeURIComponent(dataName)}/${buildQuery(params)}`)
+export function getDeviceDetail(dataName, params, signal) {
+  return getJson(`/devices/${encodeURIComponent(dataName)}/${buildQuery(params)}`, { signal })
 }

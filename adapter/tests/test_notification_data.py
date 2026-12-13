@@ -60,11 +60,19 @@ class NotificationReaderCacheTests(unittest.TestCase):
         body={'days':['2026-11-11'],'meters':['A']}
         try:
             with patch('adapter.notification_data.profile_settings',return_value=(object(),'sig')),patch('adapter.notification_data.electrical_meters',return_value=[{'sensor_name':'A'}]),patch.object(reader.pool,'submit',return_value=future) as submit:
-                self.assertEqual(reader.get(None,body)['state'],'pending')
-                self.assertEqual(reader.get(None,body)['state'],'pending')
+                with patch('adapter.notification_data.electrical_meters', return_value=[{'sensor_name':'A'}]) as directory:
+                    status = {'job_id': reader.get(None,body)['job_id']}
+                    for _ in range(10):
+                        self.assertEqual(reader.get(None,status)['state'], 'pending')
+                    directory.assert_called_once()
+                    self.assertEqual(Reader().get(None,status)['state'], 'expired')
                 self.assertEqual(submit.call_count,1)
                 future.set_result({'state':'ready','rows':[],'_finished':time.monotonic()})
-                self.assertNotIn('_finished',reader.get(None,body))
+                self.assertEqual(reader.get(None,status), {'state':'ready','rows':[]})
+                with patch('adapter.notification_data.clock.monotonic',return_value=time.monotonic()+301):
+                    self.assertEqual(reader.get(None,status)['state'], 'expired')
+                reader.invalidate()
+                self.assertEqual(reader.get(None,status)['state'], 'expired')
         finally:reader.pool.shutdown()
 
     def test_daily_reuse_and_failure_do_not_invent_zero_rows(self):

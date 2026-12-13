@@ -1,4 +1,7 @@
 """Read-only async adapter client. No inferred coverage from row counts."""
+import hashlib
+import json
+from django.core.cache import cache
 from datetime import datetime,time
 from zoneinfo import ZoneInfo
 from django.conf import settings
@@ -19,7 +22,7 @@ def meter_options():
     return data['meters']
 
 
-def quality_hours(day,rule,now):
+def _dates(day, rule):
     begin,end=history_bounds(day,rule)
     zone=ZoneInfo('Europe/Moscow')
     with connections[settings.ENERGY_ANALYTICS_DB_ALIAS].cursor() as cursor:
@@ -28,8 +31,27 @@ def quality_hours(day,rule,now):
             [datetime.combine(begin,time.min,zone),datetime.combine(end,time.min,zone)])
         dates=[d for (d,) in cursor.fetchall() if same_group(d,day,rule['day_group'])]
     if rule['window_mode']=='last_n': dates=dates[:rule['history_days']]
-    dates=sorted(set(dates+[day]))
-    data,status=request_adapter('POST','notification-data',{'days':[str(d) for d in dates],'meters':rule['meters']})
+    return sorted(set(dates + [day]))
+
+
+def quality_hours(day, rule, now):
+    hour = now.astimezone(ZoneInfo('Europe/Moscow')).strftime('%Y%m%d%H')
+    identity = json.dumps([str(day), hour, rule], sort_keys=True, default=str)
+    key = 'quality-pending-' + hashlib.sha256(identity.encode()).hexdigest()
+    pending = cache.get(key)
+    if pending:
+        job_id, dates = pending
+        data, status = request_adapter('POST', 'notification-data', {'job_id': job_id})
+        if data.get('state') != 'pending':
+            cache.delete(key)
+        if data.get('state') == 'expired':
+            pending = None
+    if not pending:
+        dates = _dates(day, rule)
+        data, status = request_adapter('POST', 'notification-data',
+                                       {'days': [str(d) for d in dates], 'meters': rule['meters']})
+        if data.get('state') == 'pending' and data.get('job_id'):
+            cache.set(key, (data['job_id'], dates), timeout=300)
     if data.get('state') in ('pending','busy'): raise DataPending(data.get('detail','Чтение данных…'))
     if status!=200 or data.get('state')!='ready':
         raise ValueError(data.get('detail','Источник недоступен'))

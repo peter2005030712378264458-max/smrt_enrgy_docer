@@ -187,6 +187,8 @@ class Controller:
                 conn.execute('UPDATE profiles SET active=false WHERE active')
                 conn.execute('UPDATE profiles SET active=true WHERE id=%s', (route[1],))
             from .completeness import REPORTS as calendar_reports
+            from .notification_data import READER
+            READER.invalidate()
             calendar_reports.invalidate()
             return self.store.profile(route[1])
         if route == ['schedule']:
@@ -315,6 +317,8 @@ def process_job(controller, job, stop_requested=None):
 
     def block(reason):
         if store.revoke_profile(job, reason, preview_id):
+            from .notification_data import READER
+            READER.invalidate()
             calendar_reports.invalidate()
 
     def observe_schema(signature):
@@ -361,6 +365,8 @@ def process_job(controller, job, stop_requested=None):
     if not days:
         raise RefreshError('В диапазоне нет завершённых суток; запись не выполнялась')
     if kind == 'preview' and store.complete_preview(job, preview_id):
+        from .notification_data import READER
+        READER.invalidate()
         calendar_reports.invalidate()
 
 

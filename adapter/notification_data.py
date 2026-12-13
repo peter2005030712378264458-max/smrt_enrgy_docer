@@ -6,6 +6,7 @@ from collections import OrderedDict
 import hashlib
 import json
 import threading
+import secrets
 import time as clock
 from zoneinfo import ZoneInfo
 
@@ -88,10 +89,37 @@ class Reader:
     def __init__(self):
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='notification-reader')
+        self.generation = secrets.token_hex(16)
         self.jobs = OrderedDict()
         self.daily = OrderedDict()
 
+    def invalidate(self):
+        with self.lock:
+            self.generation = secrets.token_hex(16)
+
+    def _expire(self):
+        self.jobs = OrderedDict((k, v) for k, v in self.jobs.items()
+            if not v.done() or clock.monotonic() - v.result()['_finished'] <
+            (30 if v.result()['state'] == 'error' else 300))
+
+    @staticmethod
+    def _status(key, future):
+        if not future.done():
+            return {'state': 'pending', 'job_id': key, 'detail': 'Чтение покрытия и энергии из источника…'}
+        return {k: v for k, v in future.result().items() if not k.startswith('_')}
+
     def get(self, controller, body):
+        now = datetime.now(ZONE)
+        with self.lock:
+            generation = self.generation
+            prefix = generation + now.strftime('%Y%m%d%H') + '-'
+            if set(body) == {'job_id'}:
+                key = body['job_id']
+                self._expire()
+                if not isinstance(key, str) or not key.startswith(prefix) or key not in self.jobs:
+                    return {'state': 'expired'}
+                return self._status(key, self.jobs[key])
+
         if set(body) != {'days','meters'}:
             raise ValueError('Нужны days и meters')
         days, meters = body['days'], body['meters']
@@ -103,29 +131,26 @@ class Reader:
         days = sorted(set(date.fromisoformat(d) for d in days))
         if len(days)*len(meters)*24 > 50000:
             raise ValueError('Слишком большая выборка. Уменьшите число дней или счётчиков.')
-        now = datetime.now(ZONE)
         if days[-1] > now.date() or (days[-1]-days[0]).days > 428:
             raise ValueError('Недопустимый диапазон чтения')
         settings, signature = profile_settings(controller)
         allowed = {r['sensor_name'] for r in electrical_meters(controller, settings)}
         if not set(meters) <= allowed:
             raise ValueError('Выберите существующие электросчётчики')
-        key = hashlib.sha256(json.dumps([signature,sorted(meters),[str(d) for d in days],
+        key = prefix + hashlib.sha256(json.dumps([signature,sorted(meters),[str(d) for d in days],
             now.replace(minute=0,second=0,microsecond=0).isoformat()]).encode()).hexdigest()
         with self.lock:
-            self.jobs = OrderedDict((k,v) for k,v in self.jobs.items()
-                if not v.done() or clock.monotonic()-v.result()['_finished'] < (30 if v.result()['state']=='error' else 300))
+            if generation != self.generation:
+                return {'state': 'busy', 'detail': 'Профиль изменился. Повторите запрос.'}
+            self._expire()
             if key not in self.jobs:
                 if sum(not f.done() for f in self.jobs.values()) >= 3:
                     return {'state':'busy','detail':'Проверка занята. Повторите позже.'}
                 if len(self.jobs) >= 6:
                     removable = next((k for k,f in self.jobs.items() if f.done()),None)
                     if removable: self.jobs.pop(removable)
-                self.jobs[key] = self.pool.submit(self.run, settings, tuple(sorted(meters)), days, now, signature)
-            future = self.jobs[key]
-        if not future.done():
-            return {'state':'pending','detail':'Чтение покрытия и энергии из источника…'}
-        return {k:v for k,v in future.result().items() if not k.startswith('_')}
+                self.jobs[key] = self.pool.submit(self.run, settings, tuple(sorted(meters)), days, now, (generation, signature))
+            return self._status(key, self.jobs[key])
 
     def run(self, settings, meters, days, now, signature):
         rows, checked = [], []

@@ -22,6 +22,22 @@ def data(missing=(),seconds=3600):
 
 
 class QualityMathTests(SimpleTestCase):
+    @patch('apps.notifications.quality_data._dates', return_value=[DAY])
+    @patch('apps.notifications.quality_data.request_adapter')
+    def test_pending_reuses_dates_and_recovers_after_restart(self, adapter, dates):
+        from .quality_data import quality_hours
+        now = datetime(2026, 11, 15, tzinfo=timezone.utc)
+        adapter.return_value = ({'state': 'pending', 'job_id': 'job'}, 200)
+        for _ in range(11):
+            with self.assertRaises(DataPending):
+                quality_hours(DAY, rule(), now)
+        dates.assert_called_once()
+        self.assertEqual(adapter.call_args.args[2], {'job_id': 'job'})
+        adapter.side_effect = [({'state': 'expired'}, 200), ({'state': 'ready', 'rows': [], 'as_of': 'time'}, 200)]
+        self.assertEqual(quality_hours(DAY, rule(), now), ({DAY: {}}, 'time'))
+        self.assertEqual(dates.call_count, 2)
+
+
     def test_nine_compare_same_nine_and_eight_fail(self):
         r=evaluate_curve(DAY,data(['9']),rule(),30)
         self.assertEqual(r['status'],'normal')

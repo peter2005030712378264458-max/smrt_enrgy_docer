@@ -32,7 +32,7 @@ def table_parts(value: str) -> tuple[str, str]:
 
 @dataclass(frozen=True)
 class Settings:
-    source_dsn: str = field(repr=False)
+    source_dsn: str | dict = field(repr=False)
     target_dsn: str = field(repr=False)
     source_table: str = "public.electricity_sensor_readings"
     hourly_table: str = "student_schema.electricity_sensor_readings_hourly"
@@ -42,6 +42,7 @@ class Settings:
     statement_timeout_seconds: int = 120
     sample_seconds: Decimal | None = None
     profile: dict | None = None
+    directory_dsn: str | dict | None = field(default=None, repr=False)
 
     def __post_init__(self):
         for value in (self.source_table, self.hourly_table, self.daily_table):

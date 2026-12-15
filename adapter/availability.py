@@ -195,20 +195,27 @@ def read_report(controller, period, now=None, progress=None, reuse_daily=True):
     if profile['signature'] != fingerprint(settings):
         raise ValueError('Профиль требует проверки текущей версии алгоритма')
     document = settings.profile
-    devices = []
-    with psycopg.connect(controller.registry[directory_alias(document, controller.registry)],
-                         autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
-        conn.execute('SET default_transaction_read_only=on')
-        conn.execute("SET statement_timeout='15s'")
-        devices = conn.execute('''SELECT sd.id,sd.sensor_name,sd.device_listid AS model_id,dl.device_name AS model,
-            dt.type AS device_type,r.room_number AS room
-            FROM public.sensor_directory sd
-            LEFT JOIN public.device_list dl ON dl.id=sd.device_listid
-            LEFT JOIN public.device_type dt ON dt.id=dl.device_typeid
-            LEFT JOIN structure.room r ON r.id=sd.roomid ORDER BY sd.id''').fetchall()
+    from .sources import staging
+    from .sources.directory import published
+    mapped = document.get('datasets')
+    if mapped:
+        version = published(controller, profile['id'])
+        devices = [{k: d[k] for k in ('id','sensor_name','model_id','model','device_type','room','kind')}
+                   for d in version['payload']['devices']]
+    else:
+        with psycopg.connect(controller.registry[directory_alias(document, controller.registry)],
+                             autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
+            conn.execute('SET default_transaction_read_only=on')
+            conn.execute("SET statement_timeout='15s'")
+            devices = conn.execute('''SELECT sd.id,sd.sensor_name,sd.device_listid AS model_id,dl.device_name AS model,
+                dt.type AS device_type,r.room_number AS room
+                FROM public.sensor_directory sd
+                LEFT JOIN public.device_list dl ON dl.id=sd.device_listid
+                LEFT JOIN public.device_type dt ON dt.id=dl.device_typeid
+                LEFT JOIN structure.room r ON r.id=sd.roomid ORDER BY sd.id''').fetchall()
     if not devices or len({d['id'] for d in devices}) != len(devices) or len({d['sensor_name'] for d in devices}) != len(devices):
         raise ValueError('Справочник пуст или содержит неоднозначные идентификаторы')
-    for device in devices:
+    for device in ([] if mapped else devices):
         device['kind'] = KINDS.get((device['device_type'] or '').casefold().replace('ё', 'е'), 'unsupported')
     configs = {kind: {'table': 'public.'+name, 'fields': FIELDS[kind]}
                for kind, name in (('climate', 'climate_sensor_data'), ('meteo', 'meteo_sensor_data'))}
@@ -227,14 +234,19 @@ def read_report(controller, period, now=None, progress=None, reuse_daily=True):
         try:
             config = configs.get(kind, {})
             dsn = controller.registry[config['connection']] if config.get('connection') else settings.source_dsn
-            with psycopg.connect(dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
-                conn.execute('SET default_transaction_read_only=on')
+            if mapped and kind not in mapped:
+                raise ValueError('Набор не настроен')
+            session = staging.temporary(settings, kind) if mapped else psycopg.connect(
+                dsn, autocommit=True, row_factory=dict_row, connect_timeout=8)
+            with session as conn:
+                if not mapped:
+                    conn.execute('SET default_transaction_read_only=on')
                 conn.execute("SET statement_timeout='120s'")
                 # Daily queries do not benefit from compiling the same expressions
                 # repeatedly; the existing live reader uses the same session setting.
                 conn.execute('SET jit=off')
                 if kind == 'electricity':
-                    types = column_types(conn, document)
+                    types = staging.types_for(document) if mapped else column_types(conn, document)
                     caps = source_capabilities(document, types)
                     if 'active_power_w_avg' not in caps['available_metrics']:
                         raise ValueError('В источнике недоступна активная мощность')
@@ -245,10 +257,16 @@ def read_report(controller, period, now=None, progress=None, reuse_daily=True):
                     source = sql.SQL('SELECT ts,sensor_name,{} FROM ({}) readings').format(sql.SQL(',').join(clean), source)
                     from .queries import phase_total
                     usable = sql.SQL('('+phase_total('pt', ('p1', 'p2', 'p3'))+') <> 0')
+                elif mapped:
+                    metrics = set(mapped[kind]['fields']) - {'ts', 'sensor_name'}
+                    if not metrics:
+                        raise ValueError('Не назначены измерения')
+                    source = sql.SQL('SELECT * FROM pg_temp.source_readings WHERE ts >= %(start)s AND ts < %(end)s')
+                    usable = sql.SQL(' OR ').join(finite_nonzero(f) for f in sorted(metrics))
                 else:
                     source, usable = environmental_source(conn, config)
                 query = stats_query(source, usable)
-                cache_key = hashlib.sha256((dsn + profile['signature'] + query.as_string(conn)).encode()).hexdigest()
+                cache_key = hashlib.sha256(((str(version['version']) if mapped else dsn) + profile['signature'] + query.as_string(conn)).encode()).hexdigest()
                 # Bounded day queries avoid a single monthly sort of tens of millions
                 # of readings. No source row leaves PostgreSQL, only daily statistics.
                 seen_names = {}
@@ -259,8 +277,12 @@ def read_report(controller, period, now=None, progress=None, reuse_daily=True):
                         raise ValueError('Истекло время проверки источника')
                     conn.execute(sql.SQL('SET statement_timeout={}').format(sql.Literal(f'{min(120, remaining)}s')))
                     begin = datetime.combine(day, time.min, ZONE)
-                    daily, checked, reused = DAY_STATS.read((cache_key, day), lambda: conn.execute(
-                        query, {'start': begin, 'end': begin+timedelta(days=1)}).fetchall(), reuse=reuse_daily)
+                    def get_day():
+                        finish = begin + timedelta(days=1)
+                        if mapped:
+                            staging.load(conn, settings, begin, finish, kind)
+                        return conn.execute(query, {'start': begin, 'end': finish}).fetchall()
+                    daily, checked, reused = DAY_STATS.read((cache_key, day), get_day, reuse=reuse_daily)
                     checked_times.append(checked)
                     reused_days += int(reused)
                     queried_days += int(not reused)
@@ -275,7 +297,7 @@ def read_report(controller, period, now=None, progress=None, reuse_daily=True):
                         statistics.setdefault(name, {})[record['day']] = record
                     if progress:
                         progress(kind, day)
-        except (psycopg.Error, ValueError, KeyError):
+        except (psycopg.Error, ValueError, KeyError, TimeoutError):
             failures[kind] = 'Источник недоступен или его схема не соответствует настройкам; проверка не завершена'
             LOG.warning('Availability source check failed: kind=%s', kind)
     rows, summary = classify(devices, statistics, start, end, failures)
@@ -299,7 +321,8 @@ class ReportCache:
 
     def get(self, controller, period, refresh=False):
         start, end, _ = bounds(period)
-        key = (controller.store.schema, end.date(), period, os.environ.get('ENERGY_AVAILABILITY_PROFILE_ID'))
+        key = (controller.store.schema, end.date(), period, os.environ.get('ENERGY_AVAILABILITY_PROFILE_ID'),
+               getattr(controller, 'directory_revision', 0))
         with self.lock:
             # Do not discard work still in progress on a Moscow midnight boundary.
             self.entries = {k: v for k, v in self.entries.items() if k[1] == end.date() or not v['future'].done()}

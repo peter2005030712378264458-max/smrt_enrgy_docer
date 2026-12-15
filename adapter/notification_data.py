@@ -28,11 +28,23 @@ def profile_settings(controller):
     settings = build_settings(p['document'], controller.registry)
     if p['signature'] != fingerprint(settings):
         raise ValueError('Профиль требует проверки текущего алгоритма')
+    if settings.profile.get('datasets'):
+        from .sources.directory import published
+        version = published(controller, p['id'])
+        return settings, p['signature'] + ':' + str(version['version'])
     return settings, p['signature']
 
 
 def electrical_meters(controller, settings):
     from .service import directory_alias
+    if settings.profile.get('datasets'):
+        row = controller.store.query("""SELECT v.payload FROM published_directory v
+            JOIN profiles p ON p.id=v.profile_id WHERE p.signature=%s AND p.validated""",
+            (fingerprint(settings),), one=True)
+        if not row:
+            raise ValueError('Нет опубликованного справочника')
+        return [{'sensor_name': d['sensor_name'], 'model': d['model']}
+                for d in row['payload']['devices'] if d['kind'] == 'electricity']
     with psycopg.connect(controller.registry[directory_alias(settings.profile, controller.registry)],
                          autocommit=True, row_factory=dict_row, connect_timeout=8) as c:
         c.execute('SET default_transaction_read_only=on')
@@ -55,11 +67,15 @@ def read_day(settings, meters, day, now=None):
         return []
     mapping = settings.profile.get('sensor_map', {})
     raw_names = sorted({next((k for k,v in mapping.items() if v == m), m) for m in meters})
-    with psycopg.connect(settings.source_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as c:
+    from .sources import staging
+    mapped = settings.profile.get('datasets')
+    reader = staging.reading(settings, begin-timedelta(seconds=float(settings.sample_seconds)), end) if mapped else psycopg.connect(
+        settings.source_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8)
+    with reader as c:
         c.execute('SET default_transaction_read_only=on')
         c.execute("SET statement_timeout='15s'")
         c.execute('SET jit=off')
-        types = column_types(c, settings.profile)
+        types = staging.types_for(settings.profile) if mapped else column_types(c, settings.profile)
         if 'active_power_w_avg' not in source_capabilities(settings.profile, types)['available_metrics']:
             raise ValueError('В источнике нет общей активной мощности')
         source = sql.SQL('SELECT * FROM ({}) notification_source WHERE sensor_name = ANY({})').format(

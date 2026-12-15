@@ -19,6 +19,9 @@ from .mapping import column_types, source_capabilities, source_cte
 from psycopg import sql
 
 
+from .sources import PostgreSQL, staging
+
+
 class RefreshError(Exception):
     pass
 
@@ -37,11 +40,15 @@ class DayQualityError(RefreshError):
 
 def fingerprint(settings):
     def public_connection(dsn):
+        if isinstance(dsn, dict):
+            return {key: dsn[key] for key in ('kind', 'host', 'port', 'database', 'user')}
         values = conninfo_to_dict(dsn)
         return {key: values.get(key) for key in ("host", "hostaddr", "port", "dbname", "user", "service")}
     value = {"version": 3, "source": public_connection(settings.source_dsn),
              "target": public_connection(settings.target_dsn), "tables": [settings.source_table, settings.hourly_table, settings.daily_table],
              "timezone": settings.timezone, "sample_seconds": str(settings.sample_seconds), "profile": settings.profile}
+    if settings.directory_dsn is not None:
+        value['directory'] = public_connection(settings.directory_dsn)
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
@@ -219,7 +226,8 @@ def validate_required_rows(source, profile, normalized, begin, finish):
 def refresh(settings: Settings, *, start: date | None = None, end: date | None = None,
             apply=False, checkpoint_path=Path("energy_aggregation/local.checkpoint.json"),
             allow_empty=False, now=None, emit=None, allowed_sensors=None, stop_requested=None,
-            expected_schema_signature=None, observe_source_schema=None, write_guard=nullcontext):
+            expected_schema_signature=None, observe_source_schema=None, write_guard=nullcontext,
+            catalog_signature=None):
     """No DDL, scheduler installation or writes to the source. Dry-run is the default."""
     checkpoint_path = Path(checkpoint_path)
     if settings.profile and not allowed_sensors:
@@ -237,16 +245,23 @@ def refresh(settings: Settings, *, start: date | None = None, end: date | None =
                 raise RefreshError('Не удалось сохранить журнал или прогресс; повторите задание после проверки служебной БД') from exc
 
     # Checkpoint must be reread after acquiring the target lock.
-    with psycopg.connect(settings.source_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as source, \
+    mapped = bool((settings.profile or {}).get("datasets"))
+    reader = staging.temporary(settings) if mapped else PostgreSQL(settings.source_dsn).reader(settings.statement_timeout_seconds)
+    with reader as source, \
             psycopg.connect(settings.target_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as target:
-        configure_session(source, settings, readonly=True)
+        configure_session(source, settings, readonly=not mapped)
         # These generated expressions are cheaper to interpret than to JIT
         # compile on large days; this changes only the reader's own session.
         source.execute('SET jit=off')
         configure_session(target, settings, readonly=not apply)
         source_identity = source.execute("SELECT current_database() AS name").fetchone()["name"]
         target_identity = target.execute("SELECT current_database() AS name").fetchone()["name"]
-        if source_identity == target_identity:
+        if mapped and isinstance(settings.source_dsn, str):
+            with PostgreSQL(settings.source_dsn).reader() as actual:
+                identity = "SELECT current_database() AS name,inet_server_addr()::text AS host,inet_server_port() AS port"
+                if actual.execute(identity).fetchone() == target.execute(identity).fetchone():
+                    raise RefreshError("Use separate source and target databases")
+        if not mapped and source_identity == target_identity:
             source_endpoint = source.execute('SELECT inet_server_addr()::text AS host, inet_server_port() AS port').fetchone()
             target_endpoint = target.execute('SELECT inet_server_addr()::text AS host, inet_server_port() AS port').fetchone()
             if source_endpoint == target_endpoint:
@@ -254,8 +269,21 @@ def refresh(settings: Settings, *, start: date | None = None, end: date | None =
         source_profile = settings.profile or {
             'source_table': settings.source_table, 'columns': {field: field for field in SOURCE_COLUMNS}}
         try:
-            types = column_types(source, source_profile)
+            types = staging.types_for(source_profile) if mapped else column_types(source, source_profile)
             capabilities = source_capabilities(source_profile, types)
+            if mapped:
+                from .sources.directory import digest
+                spec = source_profile['datasets']['electricity']
+                structure = spec
+                if spec['kind'] == 'postgresql':
+                    with PostgreSQL(settings.source_dsn).reader() as actual:
+                        actual_types = column_types(actual, {'source_table': spec['object']})
+                    structure = {k: actual_types.get(v) for k, v in spec['fields'].items()}
+                    from .mapping import NUMERIC_TYPES
+                    for field, datatype in structure.items():
+                        if field not in ('ts','sensor_name') and datatype and datatype not in NUMERIC_TYPES:
+                            raise ValueError(f'{field}: ожидается числовой тип')
+                capabilities['signature'] = digest([signature, structure])
         except ValueError as exc:
             if not settings.profile:
                 raise
@@ -278,11 +306,11 @@ def refresh(settings: Settings, *, start: date | None = None, end: date | None =
                     'algorithm_version': 3,
                     "energy": "fixed-interval estimate" if settings.sample_seconds is not None else "not calculated"})
             report({'event': 'schema', **capabilities,
-                    'directory_signature': directory_signature(allowed_sensors) if allowed_sensors is not None else None})
+                    'directory_signature': catalog_signature or directory_signature(allowed_sensors) if allowed_sensors is not None else None})
             if end is None or finish.date() < end:
                 report({'event': 'notice', 'detail': 'Сегодняшние и будущие незавершённые сутки исключены',
                         'to_exclusive': finish.isoformat()})
-            if begin < finish:
+            if begin < finish and not mapped:
                 validate_required_rows(source, source_profile, normalized, begin, finish)
             completed = skipped = 0
             skipped_dates = set()
@@ -301,6 +329,16 @@ def refresh(settings: Settings, *, start: date | None = None, end: date | None =
                             if invalid:
                                 raise DayQualityError('В выбранном дне есть строки без идентификатора счётчика')
                         read_start = day_start - timedelta(seconds=float(settings.sample_seconds or 0))
+                        if mapped:
+                            try:
+                                missing = staging.load(source, settings, read_start, day_end, stop=stop_requested)
+                            except InterruptedError as exc:
+                                raise RefreshInterrupted('Чтение отменено') from exc
+                            except staging.InvalidReading as exc:
+                                raise DayQualityError(str(exc)) from exc
+                            if missing:
+                                report({'event': 'source_warning', 'date': day_start.date().isoformat(),
+                                        'warnings': ['Нет значений полей: ' + ', '.join(missing)]})
                         stats = source.execute(hourly_query(settings.source_table, normalized,
                             sample_seconds=settings.sample_seconds,
                             window_seconds=(settings.profile or {}).get('window_seconds', 10)),

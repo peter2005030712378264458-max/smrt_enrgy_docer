@@ -14,6 +14,10 @@ export async function aggregationRequest(path, payload, retry = true) {
   return data
 }
 
+export function getSourceInfo(connection) {
+  return aggregationRequest(`source-info?connection=${encodeURIComponent(connection)}`)
+}
+
 export async function getSourceTables(connection, retry = true) {
   const response = await authorizedRequest(`/aggregation/tables/?connection=${encodeURIComponent(connection)}`, {}, {
     retry, propagateRefreshError: true,

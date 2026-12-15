@@ -1,0 +1,54 @@
+{
+  "version": 2,
+  "name": "packets",
+  "connection": "customer",
+  "confirmed": true,
+  "source_timezone": "Europe/Moscow",
+  "sample_seconds": 3600,
+  "scales": {
+    "p1": 1,
+    "p2": 1,
+    "p3": 1
+  },
+  "datasets": {
+    "electricity": {
+      "kind": "mongodb",
+      "object": "packets",
+      "fields": {
+        "ts": "item.time",
+        "sensor_name": "root.device.code",
+        "p1": "item.values.a",
+        "p2": "item.values.b",
+        "p3": "item.values.c"
+      },
+      "array": "readings",
+      "time": "date"
+    },
+    "devices": {
+      "kind": "mongodb",
+      "object": "devices",
+      "fields": {
+        "id": "root.device.code",
+        "name": "root.device.code",
+        "type": "root.kind"
+      }
+    },
+    "rooms": {
+      "kind": "mongodb",
+      "object": "rooms",
+      "fields": {
+        "id": "root.room",
+        "number": "root.room"
+      }
+    },
+    "links": {
+      "kind": "mongodb",
+      "object": "packets",
+      "fields": {
+        "device": "root.device.code",
+        "room": "item.room"
+      },
+      "array": "rooms"
+    }
+  }
+}

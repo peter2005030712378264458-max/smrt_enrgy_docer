@@ -18,8 +18,10 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .mapping import inspect_source, validate_profile
-from .connections import saved_connections, add_connection, check_connection, registry_path
+from .mapping import validate_profile
+from .sources import provider, PostgreSQL
+from .sources.directory import directory, digest
+from .connections import saved_connections, add_connection, check_connection, registry_path, validate_registry
 from .model import Settings, table_parts
 from .runner import refresh, RefreshError, RefreshInterrupted, ProfileIncompatible, fingerprint, directory_signature
 from .store import Store
@@ -47,7 +49,7 @@ def clean_json(value):
 
 def connections():
     # Only server-side aliases, never accept connection strings over HTTP.
-    registry = json.loads(os.environ.get('ENERGY_ADAPTER_CONNECTIONS', '{}'))
+    registry = validate_registry(json.loads(os.environ.get('ENERGY_ADAPTER_CONNECTIONS', '{}')))
     if os.environ.get('ENERGY_AGG_SOURCE_DSN'):
         registry.setdefault('paradigm', os.environ['ENERGY_AGG_SOURCE_DSN'])
     directory_dsn = os.environ.get('ENERGY_AGG_DIRECTORY_DSN')
@@ -55,8 +57,6 @@ def connections():
         if 'directory' in registry and registry['directory'] != directory_dsn:
             raise ValueError('Псевдоним directory уже задан с другим подключением')
         registry['directory'] = directory_dsn
-    if not isinstance(registry, dict) or any(not isinstance(v, str) for v in registry.values()):
-        raise ValueError('Настройте серверные подключения ENERGY_ADAPTER_CONNECTIONS')
     saved = saved_connections()
     if set(saved) & set(registry):
         raise ValueError('Имена сохранённых и серверных подключений пересекаются')
@@ -69,7 +69,7 @@ def connections():
 def directory_alias(document, registry):
     """Explicit profile choice wins; otherwise use the dedicated metadata reader."""
     alias = document.get('directory_connection') or (
-        'directory' if 'directory' in registry else document['connection'])
+        'directory' if 'directory' in registry and not document.get('datasets') else document['connection'])
     if alias not in registry:
         raise ProfileIncompatible('Неизвестное подключение справочника')
     return alias
@@ -79,18 +79,25 @@ def build_settings(document, registry):
     profile = validate_profile(document)
     if profile.get('connection') not in registry or profile.get('connection') == 'directory':
         raise ProfileIncompatible('Неизвестное серверное подключение')
-    directory_alias(profile, registry)
+    directory = registry[directory_alias(profile, registry)]
+    source = registry[profile['connection']]
+    if profile.get('datasets'):
+        from .sources.profile import CATALOG
+        for key, spec in profile['datasets'].items():
+            if provider(directory if key in CATALOG else source).kind != spec['kind']:
+                raise ProfileIncompatible(f'{key}: тип подключения не совпадает с профилем')
+    elif not isinstance(source, str) or not isinstance(directory, str):
+        raise ProfileIncompatible('MongoDB требует профиль версии 2')
     return Settings(registry[profile['connection']], os.environ['ENERGY_AGG_TARGET_DSN'],
                     source_table=profile['source_table'], profile=profile,
+                    directory_dsn=directory if profile.get('datasets') else None,
                     sample_seconds=Decimal(str(profile['sample_seconds'])), timezone=profile.get('timezone', 'Europe/Moscow'),
                     lookback_days=0, statement_timeout_seconds=int(os.environ.get('ENERGY_ADAPTER_STATEMENT_TIMEOUT', '120')))
 
 
 def directory_names(document, registry):
     dsn = registry[directory_alias(document, registry)]
-    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
-        conn.execute("SET default_transaction_read_only=on")
-        conn.execute("SET statement_timeout='15s'")
+    with PostgreSQL(dsn).reader() as conn:
         try:
             names = [row['name'] for row in conn.execute(sql.SQL('SELECT {}::text AS name FROM {}').format(
                 sql.Identifier(document.get('directory_column', 'sensor_name')),
@@ -153,20 +160,14 @@ class Controller:
             return {'status': 'ok', 'algorithm_version': 3, 'control_schema': self.store.schema}
         if method == 'GET' and route == ['connections']:
             return sorted(alias for alias in self.registry if alias != 'directory')
-        if method == 'GET' and route == ['tables']:
+        if method == 'GET' and route in (['tables'], ['source-info']):
             alias = parse_qs(parts.query).get('connection', [''])[0]
             if alias not in self.registry or alias == 'directory':
                 raise ValueError('Неизвестное подключение')
-            with psycopg.connect(self.registry[alias], autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
-                conn.execute("SET default_transaction_read_only=on")
-                conn.execute("SET statement_timeout='10s'")
-                return conn.execute('''SELECT format('%I.%I',n.nspname,c.relname) AS name
-                    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                    WHERE n.nspname NOT IN ('pg_catalog','information_schema')
-                    AND n.nspname NOT LIKE 'pg_toast%%' AND n.nspname NOT LIKE 'pg_temp_%%'
-                    AND c.relkind IN ('r','p','v','m','f') AND has_schema_privilege(n.oid,'USAGE')
-                    AND (has_table_privilege(c.oid,'SELECT') OR has_any_column_privilege(c.oid,'SELECT'))
-                    ORDER BY 1 LIMIT 500''').fetchall()
+            source = provider(self.registry[alias])
+            if route == ['source-info']:
+                return {'kind': source.kind, 'objects': source.objects()}
+            return source.objects()
         if method == 'GET' and route == ['profiles']:
             return self.store.query("SELECT * FROM profiles WHERE document ? 'columns' ORDER BY created_at DESC LIMIT 100")
         if method == 'POST' and route == ['profiles']:
@@ -178,14 +179,11 @@ class Controller:
             profile = self.store.profile(route[1])
             if profile['signature'] != fingerprint(build_settings(profile['document'], self.registry)):
                 raise ValueError('Нужна новая версия профиля и предварительный расчёт нового алгоритма')
-            with self.store.connection() as conn:
-                conn.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE')
-                approved = conn.execute('SELECT validated FROM profiles WHERE id=%s FOR UPDATE',
-                                        (route[1],)).fetchone()
-                if not approved or not approved['validated']:
-                    raise ValueError('Сначала выполните успешный предварительный расчёт этого профиля')
-                conn.execute('UPDATE profiles SET active=false WHERE active')
-                conn.execute('UPDATE profiles SET active=true WHERE id=%s', (route[1],))
+            snapshot = None
+            if profile['document'].get('datasets'):
+                snapshot = directory(profile['document'], self.registry)
+            self.store.activate(route[1], snapshot)
+            self.directory_revision = getattr(self, 'directory_revision', 0) + 1
             from .completeness import REPORTS as calendar_reports
             from .notification_data import READER
             READER.invalidate()
@@ -196,6 +194,9 @@ class Controller:
                 state = self.store.query('SELECT * FROM settings WHERE id=1', one=True)
                 profile = self.store.query('SELECT * FROM profiles WHERE active', one=True)
                 state['active_profile'] = profile
+                if profile and profile['document'].get('datasets'):
+                    version = self.store.query('SELECT published_at FROM published_directory', one=True)
+                    state['directory_published_at'] = version['published_at'] if version else None
                 state['next_run'] = (datetime.combine(datetime.now(ZoneInfo('Europe/Moscow')).date()+timedelta(days=1),
                     datetime.min.time(), ZoneInfo('Europe/Moscow')).isoformat()) if state['enabled'] else None
                 return state
@@ -240,7 +241,13 @@ class Controller:
             alias, table = body['connection'], body['source_table']
             if alias not in self.registry or alias == 'directory':
                 raise ValueError('Неизвестное подключение')
-            table_parts(table)
+            if set(body) - {'connection', 'source_table'}:
+                raise ValueError('Ожидаются подключение и имя объекта')
+            if provider(self.registry[alias]).kind == 'mongodb':
+                from .sources.mongo import collection_name
+                collection_name(table)
+            else:
+                table_parts(table)
             # Store an immutable inspection document, not an activatable profile.
             profile = self.store.query('INSERT INTO profiles(id,document) VALUES(%s,%s) RETURNING *',
                 (str(uuid.uuid4()), Jsonb({'connection': alias, 'source_table': table, 'name': 'Обследование'})), one=True)
@@ -256,6 +263,8 @@ class Controller:
                 raise ValueError('Выберите диапазон от 1 до 366 дней; конечная дата не включается')
             preview_id = body.get('preview_id')
             if kind == 'apply':
+                if profile['document'].get('datasets') and body.get('replace_confirmed') is not True:
+                    raise ValueError('Подтвердите замену агрегатов')
                 preview = self.store.job(preview_id or '')
                 if preview['kind'] != 'preview' or preview['status'] != 'succeeded' or preview['profile_id'] != profile['id'] or preview['date_from'] != begin or preview['date_to'] != end:
                     raise ValueError('Нужен успешный предварительный расчёт того же профиля и диапазона')
@@ -298,10 +307,8 @@ def process_job(controller, job, stop_requested=None):
     profile_record = store.profile(job['profile_id'])
     document = profile_record['document']
     if job['kind'] == 'inspect':
-        with psycopg.connect(controller.registry[document['connection']], autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
-            conn.execute('SET default_transaction_read_only=on')
-            conn.execute("SET statement_timeout='15s'")
-            store.event(job['id'], clean_json({'event': 'inspection', **inspect_source(conn, document['source_table'])}))
+        inspection = provider(controller.registry[document['connection']]).inspect(document['source_table'])
+        store.event(job['id'], clean_json({'event': 'inspection', **inspection}))
         return
     kind = job['kind']
     writing = kind in ('apply', 'scheduled')
@@ -326,6 +333,8 @@ def process_job(controller, job, stop_requested=None):
             block('Структура источника изменилась после предварительного расчёта.')
 
     def guard_write():
+        if mapped and digest(directory(document, controller.registry)) != catalog_signature:
+            raise ProfileIncompatible('Справочник изменился перед записью')
         return store.guard_write(job['profile_id'], preview_id, scheduled=kind == 'scheduled')
 
     now = datetime.now(timezone.utc)
@@ -348,8 +357,20 @@ def process_job(controller, job, stop_requested=None):
             preview = apply_preview_schema(store, job, now)
             if any(preview[key] != approved[key] for key in ('signature', 'directory_signature')):
                 raise ValueError('Этот предварительный расчёт использует устаревшие подписи. Повторите проверку диапазона.')
-        allowed = directory_names(document, controller.registry)
-        if approved and approved.get('directory_signature') != directory_signature(allowed):
+        mapped = bool(document.get('datasets'))
+        if mapped:
+            snapshot = directory(document, controller.registry)
+            catalog_signature = digest(snapshot)
+            allowed = {d['sensor_name'] for d in snapshot['devices']}
+            if kind == 'scheduled':
+                published = store.query('SELECT signature FROM published_directory WHERE profile_id=%s',
+                                        (profile_record['id'],), one=True)
+                if not published or published['signature'] != catalog_signature:
+                    raise ProfileIncompatible('Требуется публикация актуального справочника')
+        else:
+            allowed = directory_names(document, controller.registry)
+            catalog_signature = directory_signature(allowed)
+        if approved and approved.get('directory_signature') != catalog_signature:
             reason = 'Состав справочника изменился; выполните новый предварительный расчёт'
             if writing:
                 raise ProfileIncompatible(reason)
@@ -358,7 +379,7 @@ def process_job(controller, job, stop_requested=None):
                 emit=emit, allowed_sensors=allowed, stop_requested=stop_requested,
                 expected_schema_signature=approved['signature'] if writing else None,
                 observe_source_schema=observe_schema if not writing and approved else None,
-                write_guard=guard_write)
+                write_guard=guard_write, catalog_signature=catalog_signature)
     except ProfileIncompatible as exc:
         block(str(exc))
         raise
@@ -403,7 +424,8 @@ def worker(controller, stop):
                             controller.store.query("""UPDATE jobs SET status='queued',attempts=attempts-1,error=%s
                                 WHERE id=%s AND status='running' AND attempts=%s""", (str(exc), job['id'], job['attempts']))
                             continue
-                        retry = job['kind'] == 'scheduled' and job['attempts'] < 5 and isinstance(exc, psycopg.OperationalError)
+                        from .sources.mongo import SourceUnavailable
+                        retry = job['kind'] == 'scheduled' and job['attempts'] < 5 and isinstance(exc, (psycopg.OperationalError, SourceUnavailable))
                         message = ('Ошибка PostgreSQL; проверьте доступность, права и структуру' if isinstance(exc, psycopg.Error)
                                    else str(exc) if isinstance(exc, (ValueError, RefreshError)) else 'Внутренняя ошибка задания')
                         controller.store.query('''UPDATE jobs SET status=%s,error=%s,finished_at=now(),

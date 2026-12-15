@@ -14,6 +14,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from .availability import ZONE, classify, stats_query
+from .sources import staging
 from .mapping import column_types, source_capabilities, source_cte
 from .queries import phase_total
 from .runner import fingerprint
@@ -152,14 +153,21 @@ def resolve_profile(controller):
 
 def read_context(controller, resolved=None):
     settings, directory_dsn, profile_key, profile_id, signature = resolved or resolve_profile(controller)
-    with psycopg.connect(directory_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
-        conn.execute('SET default_transaction_read_only=on')
-        conn.execute("SET statement_timeout='15s'")
-        devices = conn.execute('''SELECT sd.id,sd.sensor_name,sd.device_listid AS model_id
-            FROM public.sensor_directory sd
-            JOIN public.device_list dl ON dl.id=sd.device_listid
-            JOIN public.device_type dt ON dt.id=dl.device_typeid
-            WHERE replace(lower(dt.type),'ё','е')='электросчетчик' ORDER BY sd.id''').fetchall()
+    mapped = settings.profile.get('datasets')
+    if mapped:
+        from .sources.directory import published
+        version = published(controller, profile_id)
+        devices = [d for d in version['payload']['devices'] if d['kind'] == 'electricity']
+        signature = [signature, version['version']]
+    else:
+        with psycopg.connect(directory_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
+            conn.execute('SET default_transaction_read_only=on')
+            conn.execute("SET statement_timeout='15s'")
+            devices = conn.execute('''SELECT sd.id,sd.sensor_name,sd.device_listid AS model_id
+                FROM public.sensor_directory sd
+                JOIN public.device_list dl ON dl.id=sd.device_listid
+                JOIN public.device_type dt ON dt.id=dl.device_typeid
+                WHERE replace(lower(dt.type),'ё','е')='электросчетчик' ORDER BY sd.id''').fetchall()
     if (len({d['id'] for d in devices}) != len(devices)
             or len({d['sensor_name'] for d in devices}) != len(devices)
             or any(not d['sensor_name'] or not d['sensor_name'].strip() for d in devices)):
@@ -168,12 +176,15 @@ def read_context(controller, resolved=None):
     checked_at = datetime.now(ZONE)
     types, query = {}, None
     if devices:
-        with psycopg.connect(settings.source_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
-            conn.execute('SET default_transaction_read_only=on')
-            conn.execute("SET statement_timeout='15s'")
-            types = column_types(conn, settings.profile)
-            if 'active_power_w_avg' not in source_capabilities(settings.profile, types)['available_metrics']:
-                raise ValueError('В источнике недоступна активная мощность')
+        if mapped:
+            types = staging.types_for(settings.profile)
+        else:
+            with psycopg.connect(settings.source_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8) as conn:
+                conn.execute('SET default_transaction_read_only=on')
+                conn.execute("SET statement_timeout='15s'")
+                types = column_types(conn, settings.profile)
+        if 'active_power_w_avg' not in source_capabilities(settings.profile, types)['available_metrics']:
+            raise ValueError('В источнике недоступна активная мощность')
         clean = [sql.SQL("CASE WHEN {f}::text IN ('NaN','Infinity','-Infinity') THEN NULL ELSE {f} END AS {f}")
                  .format(f=sql.Identifier(field)) for field in ('pt', 'p1', 'p2', 'p3')]
         source = sql.SQL('SELECT ts,sensor_name,{} FROM ({}) readings').format(
@@ -265,7 +276,8 @@ def read_year(controller, year, publish, now=None, cache=None, budget=3600,
     cache.protect(context, needed)
     conn = None
     try:
-        if missing and not stop_requested() and clock.monotonic()-started < budget:
+        mapped = settings.profile.get('datasets')
+        if missing and not mapped and not stop_requested() and clock.monotonic()-started < budget:
             try:
                 conn = psycopg.connect(settings.source_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8)
                 conn.execute('SET default_transaction_read_only=on')
@@ -299,14 +311,20 @@ def read_year(controller, year, publish, now=None, cache=None, budget=3600,
             if remaining <= 0:
                 break
             try:
-                if conn is None:
-                    conn = psycopg.connect(settings.source_dsn, autocommit=True, row_factory=dict_row,
-                                           connect_timeout=min(8, remaining))
-                    conn.execute('SET default_transaction_read_only=on')
-                    conn.execute('SET jit=off')
-                conn.execute(sql.SQL('SET statement_timeout={}').format(sql.Literal(f'{remaining}s')))
-                begin = datetime.combine(day, time.min, ZONE)
-                rows = conn.execute(query, {'start': begin, 'end': begin + timedelta(days=1)}).fetchall()
+                if mapped:
+                    begin = datetime.combine(day, time.min, ZONE)
+                    finish = begin + timedelta(days=1)
+                    with staging.reading(settings, begin, finish) as reader:
+                        rows = reader.execute(query, {'start':begin, 'end':finish}).fetchall()
+                else:
+                    if conn is None:
+                        conn = psycopg.connect(settings.source_dsn, autocommit=True, row_factory=dict_row,
+                                               connect_timeout=min(8, remaining))
+                        conn.execute('SET default_transaction_read_only=on')
+                        conn.execute('SET jit=off')
+                    conn.execute(sql.SQL('SET statement_timeout={}').format(sql.Literal(f'{remaining}s')))
+                    begin = datetime.combine(day, time.min, ZONE)
+                    rows = conn.execute(query, {'start': begin, 'end': begin + timedelta(days=1)}).fetchall()
                 output = []
                 for record in rows:
                     raw = record['sensor_name']
@@ -320,7 +338,7 @@ def read_year(controller, year, publish, now=None, cache=None, budget=3600,
                                        cadence=float(record['cadence']) if record['cadence'] else None,
                                        last_valid=record['last_valid']))
                 checked = datetime.now(ZONE)
-            except psycopg.Error:
+            except (psycopg.Error, staging.InvalidReading, TimeoutError):
                 calendar.failed.add(day)
                 if conn is not None:
                     conn.close()

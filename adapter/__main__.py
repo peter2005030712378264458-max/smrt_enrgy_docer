@@ -15,7 +15,7 @@ from .runner import RefreshError, refresh
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in ('serve', 'init-control', 'upgrade-control', 'upgrade-aggregates', 'init-completeness-cache'):
+    if argv and argv[0] in ('serve', 'init-control', 'upgrade-control', 'upgrade-aggregates', 'init-completeness-cache', 'init-directory'):
         try:
             if len(argv) != 1:
                 raise ValueError('Эта команда не принимает дополнительных аргументов')
@@ -24,6 +24,11 @@ def main(argv=None):
                 store = Store(os.environ.get('ENERGY_ADAPTER_CONTROL_DSN') or os.environ['ENERGY_AGG_TARGET_DSN'])
                 store.install()
                 print(f'Служебная схема {store.schema} обновлена до версии 2; агрегаты не изменялись')
+            elif argv[0] == 'init-directory':
+                from .store import Store
+                store = Store(os.environ.get('ENERGY_ADAPTER_CONTROL_DSN') or os.environ['ENERGY_AGG_TARGET_DSN'])
+                store.install_directory(os.environ.get('ENERGY_DIRECTORY_READER_ROLE'))
+                print('Хранилище справочника готово')
             elif argv[0] == 'upgrade-aggregates':
                 from .schema import upgrade_aggregates
                 target = os.environ['ENERGY_AGG_TARGET_DSN']

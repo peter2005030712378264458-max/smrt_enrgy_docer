@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .analytics_client import AnalyticsServiceBadGateway, AnalyticsServiceUnavailable, request_correlation_matrix
+from . import published
 from .dashboard_db import dashboard_connection
 from .dashboard_queries import _metadata_db_alias
 
@@ -19,6 +20,10 @@ METRIC_UNITS = {"energy_kwh": "kWh", "available_energy_kwh": "kWh", "active_powe
 def _electrical_meters():
     try:
         with dashboard_connection(_metadata_db_alias()) as connection:
+            if published.enabled():
+                return connection.execute(f"""WITH {published.metadata()} selected AS (
+                    SELECT sensor_id AS id, data_name FROM sensor_metadata
+                ) SELECT * FROM selected ORDER BY data_name,id""").fetchall()
             return connection.execute("""
                 SELECT sd.id::text AS id, sd.sensor_name::text AS data_name
                 FROM public.sensor_directory sd

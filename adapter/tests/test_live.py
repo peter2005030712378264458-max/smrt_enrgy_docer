@@ -10,6 +10,13 @@ NOW=datetime(2026,11,3,9,40,tzinfo=timezone.utc)
 
 
 class LiveHoursTests(TestCase):
+    @patch.dict('os.environ', ENERGY_NOTIFICATION_FALLBACK_SCHEMA='other', ENERGY_METADATA_MODE='published')
+    def test_published_never_uses_fallback(self):
+        self.controller.store.query.return_value = None
+        with self.assertRaises(ValueError):
+            live_hours(self.controller, NOW)
+        self.controller.store.connection.assert_not_called()
+
     def setUp(self):
         _CACHE.clear()
         self.document={'connection':'paradigm','source_table':'public.readings','columns':{'ts':'ts','sensor_name':'sensor_name','pt':'pt'},

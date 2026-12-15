@@ -64,6 +64,45 @@ class Store:
             conn.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(self.schema)))
             yield conn
 
+    def install_directory(self, reader=None):
+        with self.connection() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS directory_versions (
+                    version bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    profile_id text NOT NULL REFERENCES profiles(id),
+                    signature text NOT NULL, payload jsonb NOT NULL,
+                    published_at timestamptz NOT NULL DEFAULT now()
+                );
+                CREATE OR REPLACE VIEW published_directory AS
+                    SELECT v.*, p.validated AS current
+                    FROM directory_versions v JOIN profiles p ON p.id=v.profile_id
+                    WHERE p.active ORDER BY v.version DESC LIMIT 1
+            """)
+            if reader:
+                role = sql.Identifier(reader)
+                conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(self.schema), role))
+                conn.execute(sql.SQL("GRANT SELECT ON published_directory TO {}").format(role))
+
+    def activate(self, profile_id, snapshot=None):
+        with self.connection() as conn:
+            conn.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE')
+            approved = conn.execute('SELECT validated, document FROM profiles WHERE id=%s FOR UPDATE',
+                                    (profile_id,)).fetchone()
+            if not approved or not approved['validated']:
+                raise ValueError('Сначала выполните успешный предварительный расчёт этого профиля')
+            if approved['document'].get('datasets'):
+                from .sources.directory import digest
+                preview = conn.execute('SELECT events ' + LATEST_PREVIEW, (profile_id,)).fetchone()
+                signature = digest(snapshot)
+                if not snapshot or not preview or not any(
+                        e.get('event') == 'schema' and e.get('directory_signature') == signature
+                        for e in preview['events']):
+                    raise ValueError('Справочник изменился. Повторите проверку')
+                conn.execute("""INSERT INTO directory_versions(profile_id,signature,payload)
+                                VALUES (%s,%s,%s)""", (profile_id, signature, Jsonb(snapshot)))
+            conn.execute('UPDATE profiles SET active=false WHERE active')
+            conn.execute('UPDATE profiles SET active=true WHERE id=%s', (profile_id,))
+
     def query(self, text, params=(), one=False):
         with self.connection() as conn:
             cursor = conn.execute(text, params)

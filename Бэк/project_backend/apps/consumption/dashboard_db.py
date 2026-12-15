@@ -42,7 +42,8 @@ def dashboard_connection(alias="default"):
     try:
         yield dashboard
     finally:
-        connections[alias].close_if_unusable_or_obsolete()
+        if not connections[alias].in_atomic_block:
+            connections[alias].close_if_unusable_or_obsolete()
 
 
 def rows_to_dicts(rows):

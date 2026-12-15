@@ -1,4 +1,53 @@
 services:
+  mongo:
+    profiles: [sources]
+    image: mongo:7.0
+    tmpfs:
+      - /data/db
+      - /data/configdb
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        openssl rand -base64 512 > /data/db/key
+        chmod 400 /data/db/key
+        openssl req -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=mongo -addext subjectAltName=DNS:mongo -keyout /data/db/tls.key -out /trust/mongo.crt 2>/dev/null
+        cat /data/db/tls.key /trust/mongo.crt > /data/db/server.pem
+        openssl req -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=localhost -keyout /web/nginx.key -out /web/nginx.crt 2>/dev/null
+        chown mongodb:mongodb /data/db /data/db/key /data/db/server.pem
+        exec gosu mongodb mongod --replSet fixture --keyFile /data/db/key --bind_ip_all --tlsMode allowTLS --tlsCertificateKeyFile /data/db/server.pem --tlsCAFile /trust/mongo.crt --tlsAllowConnectionsWithoutCertificates
+    volumes:
+      - ./mongo_fixture.js:/fixture.js:ro
+      - source-trust:/trust
+      - web-test-tls:/web
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.hello().isWritablePrimary ? 0 : 1)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  ui-sources:
+    image: smart-energy-adapter-tests-tests
+    profiles: [sources]
+    command: ["python", "-m", "adapter.tests.ui_server"]
+    environment:
+      ADAPTER_TEST_ADMIN_DSN: host=db dbname=postgres user=postgres password=adapter-test-only
+      TEST_MONGO: "1"
+    volumes:
+      - source-trust:/trust:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+  web:
+    profiles: [sources]
+    build:
+      context: ../../Фронт/smart_energy
+    environment:
+      API_PROXY_TARGET: http://ui-sources:5000
+    volumes:
+      - web-test-tls:/etc/nginx/ssl:ro
+    ports:
+      - "127.0.0.1:15443:443"
   adapter-image:
     profiles: [build]
     build:
@@ -16,11 +65,14 @@ services:
     tmpfs:
       - /var/lib/postgresql/data
   tests:
+    volumes:
+      - source-trust:/trust:ro
     build:
       context: ../..
       dockerfile: adapter/tests/Dockerfile
     environment:
       ADAPTER_TEST_ADMIN_DSN: host=db dbname=postgres user=postgres password=adapter-test-only
+      TEST_MONGO: ${TEST_MONGO:-0}
     depends_on:
       db:
         condition: service_healthy
@@ -30,8 +82,14 @@ services:
     command: ["python", "-m", "adapter.tests.ui_server"]
     environment:
       ADAPTER_TEST_ADMIN_DSN: host=db dbname=postgres user=postgres password=adapter-test-only
+      TEST_MONGO: ${TEST_MONGO:-0}
+    volumes:
+      - source-trust:/trust:ro
     ports:
       - "127.0.0.1:15000:5000"
     depends_on:
       db:
         condition: service_healthy
+volumes:
+  source-trust:
+  web-test-tls:

@@ -3,6 +3,7 @@ WORKDIR /app
 COPY adapter/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY adapter/*.py /app/adapter/
+COPY adapter/sources /app/adapter/sources
 COPY adapter/profiles /app/adapter/profiles
 RUN useradd --create-home adapter && mkdir -p /home/adapter/state /home/adapter/calendar-cache && chown adapter:adapter /home/adapter/state /home/adapter/calendar-cache
 USER adapter

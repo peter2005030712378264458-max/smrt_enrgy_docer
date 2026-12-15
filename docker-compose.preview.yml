@@ -1,0 +1,120 @@
+name: smart-energy-preview
+
+x-django: &django
+  build: ./Бэк/project_backend
+  image: smart-energy-preview-django
+  env_file: ./deploy/preview/private/backend.env
+  environment:
+    POSTGRES_HOST: db
+    POSTGRES_PORT: "5432"
+    POSTGRES_USER: energy
+    DJANGO_POSTGRES_DB: student
+    DJANGO_DEBUG: "0"
+    DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+    DJANGO_CSRF_TRUSTED_ORIGINS: https://localhost:15443,https://127.0.0.1:15443
+    DJANGO_TRUST_PROXY_HEADERS: "1"
+    DJANGO_REFRESH_COOKIE_SECURE: "1"
+    DJANGO_USE_GUNICORN: "1"
+    ENERGY_METADATA_MODE: published
+    ENERGY_USE_STORED_ENERGY: "1"
+    ANALYTICS_SERVICE_URL: http://analytical:8001
+    ENERGY_ADAPTER_URL: http://adapter:8002
+
+x-adapter: &adapter
+  image: smart-energy-preview-adapter
+  build:
+    context: .
+    dockerfile: adapter/Dockerfile
+  env_file: ./deploy/preview/private/adapter.env
+  environment:
+    ENERGY_METADATA_MODE: published
+    ENERGY_ADAPTER_CONNECTIONS_FILE: /home/adapter/state/connections.enc
+    ENERGY_ADAPTER_CONNECTION_KEY_FILE: /run/connection.key
+
+services:
+  db:
+    image: postgres:17-alpine
+    env_file: ./deploy/preview/private/db.env
+    environment:
+      POSTGRES_DB: student
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./deploy/preview/db.sql:/docker-entrypoint-initdb.d/db.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "student"]
+      interval: 2s
+      retries: 40
+  prepare:
+    <<: *adapter
+    entrypoint: [python, -m, preview_setup]
+    healthcheck:
+      disable: true
+    volumes:
+      - ./deploy/preview/preview_setup.py:/app/preview_setup.py:ro
+      - tls:/home/adapter/state
+    depends_on:
+      db:
+        condition: service_healthy
+  adapter:
+    <<: *adapter
+    volumes:
+      - ./deploy/preview/private/connection.key:/run/connection.key:ro
+      - registry:/home/adapter/state
+      - calendar:/home/adapter/calendar-cache
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    stop_grace_period: 150s
+  analytical:
+    build: ./Аналитический сервис/Analytical_service
+    env_file: ./deploy/preview/private/analytics.env
+    environment:
+      ANALYTICS_POSTGRES_HOST: db
+      ANALYTICS_POSTGRES_PORT: "5432"
+      ANALYTICS_POSTGRES_USER: energy
+      ENERGY_USE_STORED_ENERGY: "1"
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+  migrate:
+    <<: *django
+    command: [sh, -ec, "python manage.py migrate --noinput && python manage.py shell < /bootstrap.py"]
+    volumes:
+      - ./deploy/preview/bootstrap.py:/bootstrap.py:ro
+      - ./deploy/preview/private/login.txt:/run/login.txt:ro
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+  backend:
+    <<: *django
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      adapter:
+        condition: service_started
+      analytical:
+        condition: service_started
+    healthcheck:
+      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1',5000),2).close()"]
+      interval: 3s
+      retries: 30
+  notifications:
+    <<: *django
+    command: [python, manage.py, run_notifications]
+    depends_on:
+      backend:
+        condition: service_healthy
+  frontend:
+    build: ./Фронт/smart_energy
+    ports:
+      - "127.0.0.1:15443:443"
+    volumes:
+      - tls:/etc/nginx/ssl:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+volumes:
+  data:
+  tls:
+  registry:
+  calendar:

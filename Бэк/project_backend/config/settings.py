@@ -100,6 +100,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'apps.consumption.published.directory_middleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -191,6 +192,11 @@ DATABASES = {
 
 ENERGY_POWER_TABLE = os.getenv("ENERGY_POWER_TABLE", "electricity_sensor_readings")
 ENERGY_METADATA_DB_ALIAS = os.getenv("ENERGY_METADATA_DB_ALIAS", "source")
+ENERGY_METADATA_MODE = os.getenv("ENERGY_METADATA_MODE", "direct")
+if ENERGY_METADATA_MODE not in ('published', 'direct'):
+    raise ImproperlyConfigured('ENERGY_METADATA_MODE must be published or direct')
+ENERGY_DIRECTORY_SCHEMA = os.getenv('ENERGY_DIRECTORY_SCHEMA', 'adapter_control')
+ENERGY_DIRECTORY_DB_ALIAS = os.getenv('ENERGY_DIRECTORY_DB_ALIAS', 'analytics')
 ENERGY_ANALYTICS_DB_ALIAS = os.getenv("ENERGY_ANALYTICS_DB_ALIAS", "analytics")
 ENERGY_HOURLY_TABLE = os.getenv("ENERGY_HOURLY_TABLE", "student_schema.electricity_sensor_readings_hourly")
 ENERGY_DAILY_TABLE = os.getenv("ENERGY_DAILY_TABLE", "student_schema.electricity_sensor_readings_daily")

@@ -5,6 +5,7 @@ import re
 
 from django.conf import settings
 
+from . import published
 from .dashboard_db import dashboard_connection, row_to_dict, rows_to_dicts
 
 
@@ -103,6 +104,9 @@ def _analytics_db_alias() -> str:
 
 
 def _metadata_db_alias() -> str:
+    if published.enabled():
+        published.require_snapshot()
+        return published.alias()
     return settings.ENERGY_METADATA_DB_ALIAS
 
 
@@ -147,7 +151,7 @@ def _power_readings_cte() -> str:
 
 
 def _metadata_ctes() -> str:
-    return """
+    base = published.metadata() if published.enabled() else """
         sensor_metadata AS (
             SELECT DISTINCT
                    sd.sensor_name::text AS data_name,
@@ -184,6 +188,9 @@ def _metadata_ctes() -> str:
             LEFT JOIN structure.building consumer_building ON consumer_building.id = consumer_room.buildingid
             LEFT JOIN structure.org_structure os ON os.id = consumer_room.org_structureid
         ),
+    """
+    breaker = 'COALESCE(cl.breaker, sm.feeder_name, sm.data_name)' if published.enabled() else 'COALESCE(sm.feeder_name, sm.data_name)'
+    return base + f"""
         devices AS (
             SELECT
                    sm.data_name,
@@ -254,7 +261,7 @@ def _metadata_ctes() -> str:
         breakers AS (
             SELECT DISTINCT
                    sm.feeder_name AS feeder,
-                   COALESCE(sm.feeder_name, sm.data_name) AS breaker,
+                   {breaker} AS breaker,
                    cl.room,
                    cl.floor,
                    cl.building,

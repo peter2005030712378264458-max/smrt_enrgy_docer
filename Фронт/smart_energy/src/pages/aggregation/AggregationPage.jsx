@@ -1,8 +1,9 @@
 import { useRef, useEffect, useState } from 'react'
 import { useOutletContext } from 'react-router'
-import { aggregationRequest, getSourceTables } from '../../features/aggregation/api/aggregationApi.js'
+import { aggregationRequest, getSourceInfo } from '../../features/aggregation/api/aggregationApi.js'
 import { formatDateTime, formatNumber } from '../dashboard/dashboardUtils.js'
 import ColumnMappingEditor from './ColumnMappingEditor.jsx'
+import DatasetEditor from './DatasetEditor.jsx'
 import ConnectionEditor from './ConnectionEditor.jsx'
 import { mappingAvailability, METRIC_LABELS } from './mappingAvailability.js'
 import './aggregation.css'
@@ -59,12 +60,14 @@ export default function AggregationPage() {
   const [capabilities, setCapabilities] = useState(null)
   const [aliases, setAliases] = useState([])
   const [addingConnection, setAddingConnection] = useState(false)
-  const [tables, setTables] = useState([])
+  const [sourceInfo, setSourceInfo] = useState(null)
   const [profiles, setProfiles] = useState([])
   const [jobs, setJobs] = useState([])
   const [dayResults, setDayResults] = useState([])
   const [schedule, setSchedule] = useState(null)
   const [profile, setProfile] = useState(initialProfile)
+  const sourceKind = sourceInfo?.alias === profile.connection ? sourceInfo.kind : profile.datasets?.electricity.kind
+  const tables = sourceInfo?.alias === profile.connection ? sourceInfo.objects : []
   const [selectedId, setSelectedId] = useState('')
   const [inspection, setInspection] = useState(null)
   const [inspectionId, setInspectionId] = useState('')
@@ -161,7 +164,23 @@ export default function AggregationPage() {
   }
 
   function changeProfile(key, value) {
+    if (key === 'connection') {
+      setProfile({ ...initialProfile, connection: value })
+      setAdvanced('')
+      setSelectedId('')
+      setReplaceConfirmed(false)
+      return
+    }
     setProfile((current) => ({ ...current, [key]: value, confirmed: key === 'confirmed' ? value : false }))
+    setSelectedId('')
+    setReplaceConfirmed(false)
+  }
+
+  function enableDatasets(kind) {
+    const empty = { kind, object:'', fields:{} }
+    setProfile(current => ({ ...current, version: 2, confirmed:false, datasets: {
+      electricity: { ...empty, time:'date', object:current.source_table }, devices:empty,
+    } }))
     setSelectedId('')
     setReplaceConfirmed(false)
   }
@@ -179,7 +198,7 @@ export default function AggregationPage() {
 
   async function submitJob(kind) {
     const job = await aggregationRequest('jobs', { profile_id: selectedId, kind, from, to,
-      ...(kind === 'apply' ? { preview_id: preview.id } : {}),
+      ...(kind === 'apply' ? { preview_id: preview.id, replace_confirmed: replaceConfirmed } : {}),
     })
     setFocusedJob(job.id)
     setNotice('Задание поставлено в очередь. Страницу можно закрыть.')
@@ -196,6 +215,7 @@ export default function AggregationPage() {
         <nav className="aggregation-tabs" aria-label="Разделы адаптера">{[['source', 'Источник и соответствия'], ['refresh', 'Пересчёт'], ['history', 'Расписание и история']].map(([id, label]) => <button type="button" key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>)}</nav>
         {tab === 'source' && <section className="aggregation-card">
           <h2>Профиль источника</h2>
+          {schedule?.directory_published_at && <p>Справочник опубликован {formatDateTime(schedule.directory_published_at)}</p>}
           <label>Сохранённые версии<select value={selectedId} onChange={(e) => {
             const next = profiles.find((p) => p.id === e.target.value)
             setSelectedId(next?.id ?? '')
@@ -205,40 +225,50 @@ export default function AggregationPage() {
           }}><option value="">Новая версия</option>{profiles.filter((p) => p.document.columns).map((p) => <option key={p.id} value={p.id}>{p.document.name} · {p.id.slice(0, 8)}{p.active ? ' · активен' : ''}{p.validated ? ' · проверен' : ''}</option>)}</select></label>
           <div className="aggregation-grid">
             <label>Название<input value={profile.name} onChange={(e) => changeProfile('name', e.target.value)} /></label>
-            <label>Подключение<select value={profile.connection} onChange={(e) => {
+            <label>Подключение<select disabled={busy} value={profile.connection} onChange={(e) => {
               if (e.target.value === '__add_connection__') {
                 setAddingConnection(true)
                 return
               }
               changeProfile('connection', e.target.value)
-              setTables([]); setInspectionId(''); setInspection(null)
+              setSourceInfo(null); setInspectionId(''); setInspection(null)
             }}><option value="">Выберите подключение</option>{aliases.map((alias) => <option key={alias}>{alias}</option>)}<option value="__add_connection__">＋ Добавить подключение…</option></select></label>
-            <label>Таблица<input list="source-tables" value={profile.source_table} onChange={(e) => { changeProfile('source_table', e.target.value); setInspectionId(''); setInspection(null) }} placeholder="schema.table" /><datalist id="source-tables">{tables.map((table) => <option key={table.name} value={table.name} />)}</datalist></label>
+            {!profile.datasets && <label>{sourceKind === 'mongodb' ? 'Коллекция' : 'Таблица'}<input list="source-tables" value={profile.source_table} onChange={(e) => { changeProfile('source_table', e.target.value); setInspectionId(''); setInspection(null) }} placeholder="schema.table" /></label>}<datalist id="source-tables">{tables.map((table) => <option key={table.name} value={table.name} />)}</datalist>
             <label>Часовой пояс исходных timestamp<input value={profile.source_timezone} onChange={(e) => changeProfile('source_timezone', e.target.value)} /></label>
             <label>Интервал измерений, секунд<input type="number" min="0.001" step="any" value={profile.sample_seconds} onChange={(e) => changeProfile('sample_seconds', Number(e.target.value))} /></label>
           </div>
           <div className="aggregation-actions">
-            <button disabled={busy || !profile.connection} onClick={() => action(async () => setTables(await getSourceTables(profile.connection)))}>Показать таблицы</button>
-            <button disabled={busy || !profile.connection || !profile.source_table} onClick={() => action(async () => {
+            <button disabled={busy || !profile.connection} onClick={() => action(async () => {
+              const info = await getSourceInfo(profile.connection)
+              setSourceInfo({ alias: profile.connection, ...info })
+              if (info.kind === 'mongodb' && !profile.datasets) enableDatasets(info.kind)
+            })}>Показать таблицы и коллекции</button>
+            {!profile.datasets && sourceKind === 'postgresql' && <button onClick={() => enableDatasets(sourceKind)}>Настроить собственную схему</button>}
+            {!profile.datasets && <button disabled={busy || !profile.connection || !profile.source_table} onClick={() => action(async () => {
               setInspection(null)
               const job = await aggregationRequest('inspect', { connection: profile.connection, source_table: profile.source_table })
               setInspectionId(job.id); setFocusedJob(job.id); setNotice('Обследование запущено. Результат появится на этой странице.')
-            })}>Обследовать источник</button>
-            <button disabled={!effectiveInspection} onClick={useSuggestions}>Применить предложения</button>
+            })}>Обследовать источник</button>}
+            {!profile.datasets && <button disabled={!effectiveInspection} onClick={useSuggestions}>Применить предложения</button>}
           </div>
           {inspectionJob && <p role="status">Обследование: {STATUS[inspectionJob.status]} {inspectionJob.error}</p>}
           {(effectiveInspection?.warnings ?? []).map(message => <p className="aggregation-message warning" role="status" key={message}>{message}</p>)}
           <p>Преобразование в Вт, вар, В·А, А, В и Гц: множитель 1 сохраняет единицу, 1000 переводит кВт в Вт. Название столбца не подтверждает единицу.</p>
-          <ColumnMappingEditor key={`${profile.connection}:${profile.source_table}`} fields={FIELDS} profile={profile} inspection={effectiveInspection} onChange={changeProfile} />
+          {profile.datasets ? <DatasetEditor profile={profile} fields={FIELDS} onChange={changeProfile}
+            inspection={effectiveInspection} busy={busy} onInspect={object => action(async () => {
+              const job = await aggregationRequest('inspect', { connection:profile.connection, source_table:object })
+              setInspectionId(job.id)
+              setFocusedJob(job.id)
+            })} /> : <ColumnMappingEditor key={`${profile.connection}:${profile.source_table}`} fields={FIELDS} profile={profile} inspection={effectiveInspection} onChange={changeProfile} />}
           {effectiveInspection && <details><summary>Структура и пример показаний</summary><pre>{JSON.stringify({ columns: effectiveInspection.columns, sample: effectiveInspection.sample }, null, 2)}</pre></details>}
-          <details><summary>Справочник и соответствия ID</summary><p>JSON: sensor_map связывает ID с именами справочника. Расчёт использует окна 10 секунд. Старые пороги качества не блокируют запись; пропуски остаются NULL.</p><textarea rows="12" aria-label="Дополнительная конфигурация" value={advanced} onChange={(e) => { setAdvanced(e.target.value); setSelectedId(''); setProfile({ ...profile, confirmed: false }) }} placeholder={'{"sensor_map": {}}'} /></details>
+          <details><summary>Справочник и соответствия ID</summary><p>Для профилей версии 2 device_types задаёт соответствие названий типам electricity, climate и meteo. sensor_map связывает ID с именами справочника. Расчёт использует окна 10 секунд. Старые пороги качества не блокируют запись; пропуски остаются NULL.</p><textarea rows="12" aria-label="Дополнительная конфигурация" value={advanced} onChange={(e) => { setAdvanced(e.target.value); setSelectedId(''); setProfile({ ...profile, confirmed: false }) }} placeholder={'{"sensor_map": {}}'} /></details>
           <label className="aggregation-check"><input type="checkbox" checked={profile.confirmed} onChange={(e) => changeProfile('confirmed', e.target.checked)} />Подтверждаю соответствия, единицы, интервал и часовой пояс</label>
-          <div className="aggregation-actions"><button disabled={busy || !profile.confirmed || availability.errors.length > 0} onClick={() => action(async () => {
+          <div className="aggregation-actions"><button disabled={busy || !profile.confirmed || (!profile.datasets && availability.errors.length > 0)} onClick={() => action(async () => {
             const extra = advanced.trim() ? JSON.parse(advanced) : {}
-            if (Object.keys(extra).some((key) => !['sensor_map', 'quality', 'directory_connection', 'directory_table', 'directory_column'].includes(key))) throw new Error('В дополнительных настройках допустимы только справочник, sensor_map и quality')
+            if (Object.keys(extra).some((key) => !['device_types', 'sensor_map', 'quality', 'directory_connection', 'directory_table', 'directory_column'].includes(key))) throw new Error('В дополнительных настройках допустимы только справочник, sensor_map и quality')
             const saved = await aggregationRequest('profiles', { ...profile, ...extra })
             setSelectedId(saved.id); setProfile(saved.document); setNotice('Новая версия сохранена. Выполните предварительный расчёт во вкладке «Пересчёт».')
-          })}>Сохранить новую версию</button><button disabled={busy || !selected?.validated || selected.active} onClick={() => action(async () => { await aggregationRequest(`profiles/${selectedId}/activate`, {}); setNotice('Профиль активирован. Расписание включается отдельно.') })}>Активировать проверенную версию</button></div>
+          })}>Сохранить новую версию</button><button disabled={busy || !selected?.validated || (selected.active && !selected.document.datasets)} onClick={() => action(async () => { await aggregationRequest(`profiles/${selectedId}/activate`, {}); setNotice('Профиль активирован. Расписание включается отдельно.') })}>Активировать проверенную версию</button></div>
         </section>}
         {tab === 'refresh' && <section className="aggregation-card"><h2>Пересчёт периода</h2><p>Профиль: <strong>{selected?.document.name ?? 'Сначала выберите или сохраните профиль'}</strong> {selectedId && `(${selectedId.slice(0, 8)})`}</p><div className="aggregation-grid"><label>С даты включительно<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setReplaceConfirmed(false) }} /></label><label>До даты, не включая<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setReplaceConfirmed(false) }} /></label></div><p>Сегодняшние и будущие сутки пропускаются. При записи существующие строки всех счётчиков выбранных дней заменяются.</p><button disabled={busy || !selectedId || !from || !to} onClick={() => action(() => submitJob('preview'))}>Предварительный расчёт без записи</button>
           {preview && <div className="aggregation-message">Предварительный расчёт пройден. Проверьте результаты задания перед записью.</div>}
@@ -249,9 +279,9 @@ export default function AggregationPage() {
         {addingConnection && <ConnectionEditor onClose={() => setAddingConnection(false)} onSaved={async alias => {
           setAliases(await aggregationRequest('connections'))
           changeProfile('connection', alias)
-          setTables([]); setInspection(null); setInspectionId('')
+          setSourceInfo(null); setInspection(null); setInspectionId('')
           setAddingConnection(false)
-          setNotice('Подключение сохранено и выбрано. Выберите таблицу и настройте соответствия.')
+          setNotice('Подключение сохранено. Нажмите «Показать таблицы и коллекции».')
         }} />}
         <section className="aggregation-card"><h2>Задания</h2><div className="aggregation-table-scroll"><table><thead><tr><th>Создано</th><th>Операция / период</th><th>Состояние</th><th>Результат</th></tr></thead><tbody>{jobs.map((job) => {
           return <tr key={job.id}><td><button className="aggregation-link" onClick={() => setFocusedJob(job.id)}>{formatDateTime(job.created_at)}</button></td><td>{KIND[job.kind]}<br />{job.date_from} {job.date_to && `→ ${job.date_to}`}</td><td>{job.status === 'succeeded' && qualityWarnings(job).length ? 'Готово с предупреждениями' : STATUS[job.status]}</td><td>{job.completed_days || job.skipped_days ? `${job.completed_days} дн., пропущено ${job.skipped_days}` : job.error ?? '—'}</td></tr>

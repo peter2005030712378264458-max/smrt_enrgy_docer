@@ -1,4 +1,4 @@
-"""Encrypted, server-side PostgreSQL aliases; credentials never enter profiles."""
+"""Encrypted server-side connection registry. Legacy strings are PostgreSQL DSNs."""
 import json
 import os
 from pathlib import Path
@@ -9,6 +9,8 @@ import threading
 from cryptography.fernet import Fernet, InvalidToken
 import psycopg
 from psycopg.conninfo import make_conninfo
+
+from .sources import provider
 
 _LOCK = threading.Lock()
 
@@ -34,30 +36,53 @@ def saved_connections():
         return {}
     try:
         value = json.loads(cipher().decrypt(path.read_bytes()))
-        if not isinstance(value, dict) or any(not isinstance(v, str) for v in value.values()):
-            raise ValueError()
-        return value
+        return validate_registry(value)
     except (OSError, ValueError, InvalidToken):
         raise ValueError('Не удалось расшифровать серверный реестр подключений') from None
 
 
-def connection_document(body):
-    allowed = {'alias', 'host', 'port', 'database', 'user', 'password', 'sslmode'}
+def validate_registry(entries):
+    if not isinstance(entries, dict):
+        raise ValueError('Ожидается реестр подключений')
+    result = {}
+    for alias, value in entries.items():
+        if isinstance(value, str):
+            result[alias] = value
+        elif isinstance(value, dict) and value.get('kind') == 'mongodb' and 'alias' not in value:
+            result[alias] = connection_document(dict(value, alias=alias), configured=True)[1]
+        else:
+            raise ValueError('Некорректное подключение в реестре')
+    return result
+
+
+def connection_document(body, *, configured=False):
+    allowed = {'alias', 'host', 'port', 'database', 'user', 'password', 'sslmode', 'kind'}
     if not isinstance(body, dict) or set(body) - allowed:
-        raise ValueError('Передайте отдельные параметры подключения PostgreSQL')
+        raise ValueError('Передайте отдельные параметры подключения')
+    kind = body.get('kind', 'postgresql')
+    if kind not in ('postgresql', 'mongodb'):
+        raise ValueError('Неизвестный тип подключения')
     alias = body.get('alias', '')
     if not isinstance(alias, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{1,47}', alias) or alias in ('directory', 'paradigm'):
         raise ValueError('Имя: 2–48 латинских символов, цифр, _ или -; paradigm и directory зарезервированы')
     host = body.get('host', '')
     if not isinstance(host, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,253}', host):
         raise ValueError('Укажите имя сервера или IP без URL и пути')
-    port = body.get('port', 5432)
+    port = body.get('port', 27017 if kind == 'mongodb' else 5432)
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError('Порт должен быть числом от 1 до 65535')
     for field in ('database', 'user', 'password'):
         value = body.get(field)
         if not isinstance(value, str) or not value or '\x00' in value or len(value) > 1024:
             raise ValueError('Укажите базу данных, пользователя и пароль')
+    allowed_hosts = {s.strip().lower() for s in os.getenv('ENERGY_ADAPTER_ALLOWED_ENDPOINTS', '').split(',') if s.strip()}
+    if not configured and (kind == 'mongodb' or allowed_hosts) and f'{host.lower()}:{port}' not in allowed_hosts:
+        raise ValueError('Адрес и порт не разрешены сервером')
+    if kind == 'mongodb':
+        if 'sslmode' in body or ':' in host or not re.fullmatch(r'[\w-]{1,63}', body['database']):
+            raise ValueError('Укажите DNS-имя или IPv4 и имя базы MongoDB. TLS обязателен')
+        return alias, dict(kind=kind, host=host, port=port, database=body['database'],
+                           user=body['user'], password=body['password'])
     sslmode = body.get('sslmode', 'prefer')
     if sslmode not in ('disable', 'prefer', 'require', 'verify-ca', 'verify-full'):
         raise ValueError('Недопустимый режим SSL')
@@ -68,13 +93,7 @@ def connection_document(body):
 
 def check_connection(body):
     alias, dsn = connection_document(body)
-    try:
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            conn.execute('SELECT 1').fetchone()
-            if conn.execute('SHOW transaction_read_only').fetchone()[0] != 'on':
-                raise ValueError('Подключение должно работать в режиме чтения')
-    except psycopg.Error:
-        raise ValueError('PostgreSQL недоступен. Проверьте адрес, порт, доступ из Docker, учётные данные и SSL') from None
+    provider(dsn).probe()
     return alias, dsn
 
 

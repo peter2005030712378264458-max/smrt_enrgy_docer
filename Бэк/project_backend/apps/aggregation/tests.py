@@ -14,6 +14,20 @@ class AggregationAccessTests(SimpleTestCase):
     def user(self, staff=False):
         self.client.force_authenticate(user=SimpleNamespace(is_authenticated=True, is_active=True, is_staff=staff))
 
+    @patch('apps.aggregation.views.request_adapter')
+    def test_source_description_is_private(self, adapter):
+        path = '/api/aggregation/source-info/?connection=docs&uri=ignored'
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.user()
+        self.assertEqual(self.client.get(path).status_code, 403)
+        adapter.assert_not_called()
+        self.user(True)
+        adapter.return_value = ({'kind': 'mongodb', 'objects': []}, 200)
+        self.assertEqual(self.client.get(path).data['kind'], 'mongodb')
+        adapter.assert_called_once_with('GET', 'source-info?connection=docs', None)
+        adapter.return_value = (['docs'], 200)
+        self.assertEqual(self.client.get('/api/aggregation/connections/').data, ['docs'])
+
     def test_anonymous_and_ordinary_user_cannot_manage(self):
         self.assertEqual(self.client.get('/api/aggregation/jobs/').status_code, 401)
         self.user()

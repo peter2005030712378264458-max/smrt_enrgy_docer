@@ -24,17 +24,23 @@ def live_hours(controller, now=None):
     finish = local.replace(minute=0,second=0,microsecond=0)
     profile = controller.store.query("SELECT id,document,signature,validated FROM profiles WHERE active",one=True)
     fallback = os.environ.get('ENERGY_NOTIFICATION_FALLBACK_SCHEMA')
-    if profile is None and fallback:
+    if profile is None and fallback and os.getenv('ENERGY_METADATA_MODE') != 'published':
         with controller.store.connection() as conn:
             profile = conn.execute(sql.SQL('SELECT id,document,signature,validated FROM {}.profiles WHERE active AND validated').format(
                 sql.Identifier(fallback))).fetchone()
+        if profile and profile['document'].get('datasets'):
+            raise ValueError('Новый профиль должен быть активирован в этой установке')
     if not profile or not profile['validated']:
         raise ValueError('Для проверки текущего дня нужен активный проверенный профиль источника')
     from .service import build_settings
     settings = build_settings(profile['document'],controller.registry)
     if profile.get('signature') != fingerprint(settings):
         raise ValueError('Нужна новая версия профиля и проверка текущего алгоритма')
-    key = (profile['id'], finish.isoformat())
+    from .sources import staging
+    from .sources.directory import published
+    mapped = settings.profile.get('datasets')
+    version = published(controller, profile['id'])['version'] if mapped else None
+    key = (profile['id'], finish.isoformat(), version)
     with _LOCK:
         cached = _CACHE.get(key)
         if cached and clock.monotonic()-cached[0] < 300:
@@ -43,15 +49,17 @@ def live_hours(controller, now=None):
         document = settings.profile
         if not finish.hour:
             return {'day':local.date().isoformat(),'closed_hours':0,'rows':[],'as_of':now.isoformat(),'profile_id':profile['id']}
-        with psycopg.connect(settings.source_dsn,autocommit=True,row_factory=dict_row,connect_timeout=8) as conn:
+        begin = datetime.combine(local.date(),time.min,local.tzinfo)
+        reader = staging.reading(settings, begin-timedelta(seconds=float(settings.sample_seconds)), finish) if mapped else psycopg.connect(
+            settings.source_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8)
+        with reader as conn:
             conn.execute('SET default_transaction_read_only=on')
             conn.execute("SET statement_timeout='15s'")
             conn.execute('SET jit=off')
-            types = column_types(conn, document)
+            types = staging.types_for(document) if mapped else column_types(conn, document)
             caps = source_capabilities(document,types)
             if 'active_power_w_avg' not in caps['available_metrics']:
                 raise ValueError('В профиле источника нет общей активной мощности')
-            begin = datetime.combine(local.date(),time.min,local.tzinfo)
             rows = conn.execute(hourly_query(settings.source_table,source_cte(document,types),include_quality=True,
                 sample_seconds=settings.sample_seconds, window_seconds=document.get('window_seconds',10)),
                 {'start':begin-timedelta(seconds=float(settings.sample_seconds)),

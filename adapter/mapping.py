@@ -47,6 +47,10 @@ def validate_profile(value):
     allowed = {'name', 'connection', 'source_table', 'columns', 'scales', 'timezone', 'source_timezone',
                'sample_seconds', 'sensor_map', 'directory_connection', 'directory_table', 'directory_column',
                'confirmed', 'quality', 'window_seconds'}
+    if 'version' in value or 'datasets' in value:
+        from .sources.profile import validate_sets
+        allowed.update({'version', 'datasets', 'device_types'})
+        validate_sets(value)
     if set(value) - allowed:
         raise ValueError('Неизвестные настройки профиля')
     if value.get('confirmed') is not True:

@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "name": "postgresql",
+  "connection": "customer",
+  "confirmed": true,
+  "source_timezone": "Europe/Moscow",
+  "sample_seconds": 3600,
+  "scales": {
+    "p1": 1,
+    "p2": 1,
+    "p3": 1
+  },
+  "datasets": {
+    "electricity": {
+      "kind": "postgresql",
+      "object": "site.samples",
+      "fields": {
+        "ts": "observed",
+        "sensor_name": "code",
+        "p1": "a",
+        "p2": "b",
+        "p3": "c"
+      },
+      "time": "date"
+    },
+    "devices": {
+      "kind": "postgresql",
+      "object": "site.devices",
+      "fields": {
+        "id": "code",
+        "name": "code",
+        "type": "kind"
+      }
+    },
+    "rooms": {
+      "kind": "postgresql",
+      "object": "site.rooms",
+      "fields": {
+        "id": "room",
+        "number": "room"
+      }
+    },
+    "links": {
+      "kind": "postgresql",
+      "object": "site.links",
+      "fields": {
+        "device": "code",
+        "room": "room"
+      }
+    }
+  }
+}

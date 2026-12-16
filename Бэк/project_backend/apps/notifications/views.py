@@ -116,6 +116,14 @@ class ReportsView(APIView):
 class CurveInput(PreferenceInput):
     day = serializers.DateField(required=True)
 
+    def validate_baseline(self, value):
+        # Reader.get checks membership when accepting the job. A status poll
+        # must not reconnect to the source directory every three seconds.
+        try:
+            return normalize_rule(value)
+        except ValueError as error:
+            raise serializers.ValidationError(str(error)) from error
+
 
 # Список электросчётчиков для выбора на странице.
 class MeterOptionsView(APIView):

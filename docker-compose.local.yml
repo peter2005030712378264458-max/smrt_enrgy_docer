@@ -1,4 +1,6 @@
 # Local application containers; existing databases are reached through VM .42.
+name: smart-energy-workstation
+
 x-env: &env
   env_file: ./deploy/local/app.env
   restart: unless-stopped
@@ -43,6 +45,9 @@ services:
       RUN_ENERGY_INDEXES: '0'
       ANALYTICS_SERVICE_URL: http://analytical:8001
       ENERGY_ADAPTER_URL: http://adapter:8002
+      ENERGY_METADATA_MODE: profile
+      ENERGY_DIRECTORY_SCHEMA: ${LOCAL_ADAPTER_CONTROL_SCHEMA:?Run deploy/local/configure.py --isolate-control first}
+      ENERGY_DIRECTORY_DB_ALIAS: analytics
       GUNICORN_BIND: 0.0.0.0:5000
     volumes:
       - django-secret:/run/smart-energy
@@ -61,6 +66,7 @@ services:
     environment:
       ENERGY_ADAPTER_CONTROL_SCHEMA: ${LOCAL_ADAPTER_CONTROL_SCHEMA:?Run deploy/local/configure.py --isolate-control first}
       ENERGY_NOTIFICATION_FALLBACK_SCHEMA: adapter_control
+      ENERGY_AVAILABILITY_PROFILE_ID: ''
       ENERGY_ADAPTER_CONNECTIONS_FILE: /home/adapter/state/connections.enc
       ENERGY_ADAPTER_CONNECTION_KEY_FILE: /run/secrets/connection_key
     extra_hosts:

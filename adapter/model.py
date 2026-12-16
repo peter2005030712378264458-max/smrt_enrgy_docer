@@ -20,6 +20,7 @@ HOURLY_COLUMNS = ("bucket_start", "sensor_name", "points_count", "active_power_w
                   *(metric + '_count' for metric in METRICS), "energy_kwh", "available_energy_kwh")
 DAILY_COLUMNS = ("bucket_start", "sensor_name", "points_count", "active_power_w_max", *DAILY_METRICS,
                  *(metric + '_count' for metric in DAILY_METRICS), "energy_kwh", "available_energy_kwh")
+SUPPORT_COLUMNS = ("power_seconds_count", "power_seconds_sum", "coverage_profile")
 
 
 def table_parts(value: str) -> tuple[str, str]:

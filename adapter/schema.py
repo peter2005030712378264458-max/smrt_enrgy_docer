@@ -3,7 +3,7 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from .model import DAILY_METRICS, METRICS, Settings, table_parts
+from .model import DAILY_METRICS, METRICS, SUPPORT_COLUMNS, Settings, table_parts
 from .runner import RefreshError, target_lock
 
 
@@ -40,6 +40,16 @@ def upgrade_aggregates(settings: Settings):
                     connection.execute(sql.SQL('ALTER TABLE {} ADD COLUMN {} numeric').format(
                         sql.Identifier(*names), sql.Identifier(column)))
                     added.append(f'{table}.{column}')
+                if table == settings.hourly_table:
+                    for column in SUPPORT_COLUMNS:
+                        kind = 'text' if column == 'coverage_profile' else 'numeric'
+                        if column in existing:
+                            if existing[column]['typname'] != kind:
+                                raise RefreshError(f'{table}.{column}: expected {kind}; upgrade rolled back')
+                            continue
+                        connection.execute(sql.SQL('ALTER TABLE {} ADD COLUMN {} {}').format(
+                            sql.Identifier(*names), sql.Identifier(column), sql.SQL(kind)))
+                        added.append(f'{table}.{column}')
     # NULL in legacy rows means unknown counts. Never backfill with points_count:
     # a separate, validated refresh from raw readings supplies exact counts.
     return added

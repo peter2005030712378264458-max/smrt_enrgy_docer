@@ -1,5 +1,6 @@
 """One consistent publication per consumption request."""
 import re
+from contextvars import ContextVar
 
 from django.conf import settings
 from django.db import DatabaseError, connections, transaction
@@ -11,19 +12,31 @@ class DirectoryUnavailable(APIException):
     default_detail = 'Справочник недоступен. Проверьте подключение и публикацию профиля.'
 
 
+_mapped = ContextVar('mapped_directory', default=None)
+
+
 def enabled():
-    return settings.ENERGY_METADATA_MODE == 'published'
+    if settings.ENERGY_METADATA_MODE != 'profile':
+        return settings.ENERGY_METADATA_MODE == 'published'
+    choice = _mapped.get()
+    if choice is None:
+        raise DirectoryUnavailable()
+    return choice
 
 
 def alias():
     return settings.ENERGY_DIRECTORY_DB_ALIAS
 
 
-def relation():
+def _schema():
     schema = settings.ENERGY_DIRECTORY_SCHEMA
     if not re.fullmatch('[a-z][a-z0-9_]{0,62}', schema):
         raise DirectoryUnavailable()
-    return f'"{schema}".published_directory'
+    return f'"{schema}"'
+
+
+def relation():
+    return f'{_schema()}.published_directory'
 
 
 def require_snapshot():
@@ -38,12 +51,26 @@ def require_snapshot():
 
 def directory_middleware(get_response):
     def handle(request):
-        if not enabled() or not request.path.startswith('/api/consumption/'):
+        if settings.ENERGY_METADATA_MODE == 'direct' or not request.path.startswith('/api/consumption/'):
             return get_response(request)
         with transaction.atomic(using=alias()):
-            with connections[alias()].cursor() as cursor:
-                cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
-            return get_response(request)
+            try:
+                with connections[alias()].cursor() as cursor:
+                    cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+                    mapped = True
+                    if settings.ENERGY_METADATA_MODE == 'profile':
+                        # The active profile and its publication must come from the same snapshot.
+                        cursor.execute(f"SELECT EXISTS (SELECT 1 FROM {_schema()}.profiles "
+                                       "WHERE active AND document ? 'datasets')")
+                        mapped = cursor.fetchone()[0]
+            except (DatabaseError, DirectoryUnavailable):
+                from django.http import JsonResponse
+                return JsonResponse({'detail': DirectoryUnavailable.default_detail}, status=503)
+            token = _mapped.set(mapped)
+            try:
+                return get_response(request)
+            finally:
+                _mapped.reset(token)
     return handle
 
 

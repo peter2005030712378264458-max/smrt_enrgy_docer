@@ -16,12 +16,14 @@ for (const kind of ['postgresql', 'mongodb']) test('connect ' + kind, async ({ p
       return route.fulfill({ json:saved })
     }
     const data = { refresh: { access: 'test' }, me: { id: 1, email: 'demo@example.invalid' },
-      capabilities: { can_manage: true }, connections: ['demo'], profiles: saved ? [saved] : [], jobs: [], schedule: {directory_published_at:'2026-10-12T10:00:00Z'},
+      capabilities: { can_manage: true }, connections: ['demo', 'paradigm'], profiles: saved ? [saved] : [], jobs: [], schedule: {directory_published_at:'2026-10-12T10:00:00Z'},
       'source-info': { kind, objects: [{name:'readings'}] } }
     return route.fulfill({ json: data[key] ?? {} })
   })
   await page.goto('/aggregation')
-  await page.getByRole('combobox', { name:'Подключение', exact:true }).selectOption('__add_connection__')
+  const connection = page.getByRole('combobox', { name:'Подключение', exact:true })
+  await expect(connection).toHaveValue('paradigm')
+  await connection.selectOption('__add_connection__')
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('СУБД').selectOption(kind)
   for (const [label, value] of Object.entries({'Имя подключения':'demo','Сервер':'db.example.org',
@@ -32,6 +34,7 @@ for (const kind of ['postgresql', 'mongodb']) test('connect ' + kind, async ({ p
   await expect(dialog.getByRole('status')).toBeVisible()
   await dialog.getByText('Проверить и сохранить').click()
   await expect(dialog).toHaveCount(0)
+  await expect(connection).toHaveValue('demo')
   expect(calls).toEqual(['test','connections'].map(key => [key, kind, kind === 'mongodb' ? 27017 : 5432]))
   expect(await page.content()).not.toContain('test-only')
   await page.getByRole('button', { name:'Показать таблицы и коллекции' }).click()

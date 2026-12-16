@@ -31,12 +31,12 @@ EXPRESSIONS = dict(zip(METRICS, (
 
 
 def hourly_query(source_table, normalized_source=None, *, include_quality=False,
-                 sample_seconds=None, window_seconds=10):
+                 sample_seconds=None, window_seconds=10, energy_only=False):
     # Normalize source values to numeric before transporting aggregate statistics.
     normalized = sql.SQL(", ").join(sql.SQL("({})::numeric AS {}").format(sql.SQL(expression), sql.Identifier(metric))
                                     for metric, expression in EXPRESSIONS.items())
     unique_metrics, window_metrics, measures = [], [], []
-    for metric in METRICS:
+    for metric in (('active_power_w_avg',) if energy_only else METRICS):
         identifier = sql.Identifier(metric)
         unique_metrics.append(sql.SQL('AVG({}) AS {}').format(identifier, identifier))
         window_metrics.extend((
@@ -52,13 +52,15 @@ def hourly_query(source_table, normalized_source=None, *, include_quality=False,
     # A timestamp then has one vote regardless of retransmissions. Window sums
     # and counts retain the exact weight of each metric for downstream means.
     sample = sql.Literal(sample_seconds or 0)
-    return sql.SQL("""
+    # Keep every source column in DISTINCT, even for notifications: differences
+    # outside power affect the relative weights of conflicting readings.
+    prefix = sql.SQL("""
         WITH source_input AS ({source_rows}), source_rows AS (
             SELECT ts, sensor_name, {finite_columns} FROM source_input
         ), distinct_readings AS MATERIALIZED (
             SELECT DISTINCT * FROM source_rows
             WHERE ts >= %(start)s AND ts < %(end)s AND sensor_name IS NOT NULL
-        ), normalized AS MATERIALIZED (
+        ), normalized AS {materialized} (
             SELECT ts, sensor_name::text AS sensor_name, {normalized}
             FROM distinct_readings
         ), unique_readings AS MATERIALIZED (
@@ -83,7 +85,31 @@ def hourly_query(source_table, normalized_source=None, *, include_quality=False,
                 interval '1 hour') hour
             WHERE active_power_w_avg IS NOT NULL AND support_end>ts
             GROUP BY hour,sensor_name
-        ), windows AS (
+        )
+    """).format(normalized=normalized, materialized=sql.SQL('' if energy_only else 'MATERIALIZED'),
+                 finite_columns=sql.SQL(', ').join(
+                     sql.SQL("CASE WHEN {}::text IN ('NaN','Infinity','-Infinity') THEN NULL ELSE {} END AS {}").format(
+                         sql.Identifier(field), sql.Identifier(field), sql.Identifier(field))
+                     for field in SOURCE_COLUMNS if field not in ('ts', 'sensor_name')),
+                 source_rows=normalized_source or sql.SQL('SELECT * FROM {}').format(table(source_table)),
+                 sample=sample,
+                 unique_metrics=sql.SQL(', ').join(unique_metrics))
+    if energy_only:
+        # Ten-second windows never cross Moscow hour boundaries. Only the
+        # number of timestamps and the two exact support integrals are needed.
+        return prefix + sql.SQL("""
+            , counts AS (
+                SELECT date_trunc('hour', ts, %(timezone)s) AS bucket_start,
+                       sensor_name, count(*) AS points_count
+                FROM unique_readings GROUP BY 1,2
+            )
+            SELECT bucket_start, sensor_name, COALESCE(points_count,0) AS points_count,
+                   power_seconds_sum, power_seconds_count
+            FROM counts FULL JOIN energy USING (bucket_start, sensor_name)
+            ORDER BY bucket_start, sensor_name
+        """)
+    return prefix + sql.SQL("""
+        , windows AS (
             SELECT to_timestamp(floor(EXTRACT(EPOCH FROM ts)/{window})*{window}) AS window_start,
                 sensor_name, COUNT(*) AS points_count,
                 MAX(active_power_w_avg) AS active_power_w_max, {window_metrics}
@@ -104,14 +130,7 @@ def hourly_query(source_table, normalized_source=None, *, include_quality=False,
         FROM keys k LEFT JOIN hourly h USING(bucket_start,sensor_name)
         LEFT JOIN energy e USING(bucket_start,sensor_name)
         ORDER BY k.bucket_start,k.sensor_name
-    """).format(normalized=normalized,
-                 finite_columns=sql.SQL(', ').join(
-                     sql.SQL("CASE WHEN {}::text IN ('NaN','Infinity','-Infinity') THEN NULL ELSE {} END AS {}").format(
-                         sql.Identifier(field), sql.Identifier(field), sql.Identifier(field))
-                     for field in SOURCE_COLUMNS if field not in ('ts', 'sensor_name')),
-                 source_rows=normalized_source or sql.SQL('SELECT * FROM {}').format(table(source_table)),
-                 sample=sample, window=sql.Literal(window_seconds),
-                 unique_metrics=sql.SQL(', ').join(unique_metrics),
+    """).format(window=sql.Literal(window_seconds),
                  joined_metrics=sql.SQL(', ').join(
                      sql.SQL('h.{sum},COALESCE(h.{count},0)::bigint AS {count}').format(
                          sum=sql.Identifier(metric+'_sum'), count=sql.Identifier(metric+'_count'))

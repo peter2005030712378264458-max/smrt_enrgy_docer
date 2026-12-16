@@ -10,7 +10,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import psycopg
 from psycopg import sql
 
-from adapter.model import HOURLY_COLUMNS, DAILY_COLUMNS
+from adapter.model import HOURLY_COLUMNS, DAILY_COLUMNS, Settings
+from adapter.schema import upgrade_aggregates
 from adapter.store import Store
 
 
@@ -52,6 +53,7 @@ def prepare():
             conn.execute(sql.SQL('CREATE TABLE IF NOT EXISTS student_schema.{} '
                                  '({}, PRIMARY KEY(bucket_start,sensor_name))').format(
                 sql.Identifier(table), sql.SQL(',').join(definitions)))
+    upgrade_aggregates(Settings('', dsn))
     store = Store(dsn)
     store.install()
     store.install_directory()

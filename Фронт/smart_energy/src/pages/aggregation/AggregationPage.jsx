@@ -133,7 +133,12 @@ export default function AggregationPage() {
         refresh.current = requestUpdate
         requestUpdate()
         const connections = await aggregationRequest('connections')
-        if (alive) setAliases(connections)
+        if (alive) {
+          setAliases(connections)
+          if (connections.includes('paradigm')) {
+            setProfile(current => current.connection ? current : { ...current, connection: 'paradigm' })
+          }
+        }
       } catch (e) { if (alive) setError(e.message) }
     }
     load()
@@ -220,7 +225,7 @@ export default function AggregationPage() {
             const next = profiles.find((p) => p.id === e.target.value)
             setSelectedId(next?.id ?? '')
             if (next) { setProfile(next.document); setAdvanced(JSON.stringify({ sensor_map: next.document.sensor_map ?? {}, quality: next.document.quality ?? {}, ...(next.document.directory_connection ? { directory_connection: next.document.directory_connection } : {}), directory_table: next.document.directory_table ?? 'public.sensor_directory', directory_column: next.document.directory_column ?? 'sensor_name' }, null, 2)); setInspection(null); setInspectionId('') }
-            else { setProfile(initialProfile); setAdvanced(''); setInspection(null); setInspectionId('') }
+            else { setProfile({ ...initialProfile, connection: aliases.includes('paradigm') ? 'paradigm' : '' }); setAdvanced(''); setInspection(null); setInspectionId('') }
             setReplaceConfirmed(false)
           }}><option value="">Новая версия</option>{profiles.filter((p) => p.document.columns).map((p) => <option key={p.id} value={p.id}>{p.document.name} · {p.id.slice(0, 8)}{p.active ? ' · активен' : ''}{p.validated ? ' · проверен' : ''}</option>)}</select></label>
           <div className="aggregation-grid">

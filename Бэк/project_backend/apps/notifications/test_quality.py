@@ -145,6 +145,7 @@ class QualityApiTests(TestCase):
         response=self.client.post('/api/notifications/preview/',{'day':str(DAY),'baseline':rule(meters=['A'])},format='json')
         self.assertEqual(response.status_code,202)
         self.assertEqual(response.data['state'],'pending')
+        options.assert_not_called()
         self.assertFalse(NotificationPreference.objects.exists())
         self.assertFalse(DailyConsumptionReport.objects.exists())
 

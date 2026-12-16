@@ -193,8 +193,8 @@ DATABASES = {
 ENERGY_POWER_TABLE = os.getenv("ENERGY_POWER_TABLE", "electricity_sensor_readings")
 ENERGY_METADATA_DB_ALIAS = os.getenv("ENERGY_METADATA_DB_ALIAS", "source")
 ENERGY_METADATA_MODE = os.getenv("ENERGY_METADATA_MODE", "direct")
-if ENERGY_METADATA_MODE not in ('published', 'direct'):
-    raise ImproperlyConfigured('ENERGY_METADATA_MODE must be published or direct')
+if ENERGY_METADATA_MODE not in ('published', 'direct', 'profile'):
+    raise ImproperlyConfigured('ENERGY_METADATA_MODE must be published, direct or profile')
 ENERGY_DIRECTORY_SCHEMA = os.getenv('ENERGY_DIRECTORY_SCHEMA', 'adapter_control')
 ENERGY_DIRECTORY_DB_ALIAS = os.getenv('ENERGY_DIRECTORY_DB_ALIAS', 'analytics')
 ENERGY_ANALYTICS_DB_ALIAS = os.getenv("ENERGY_ANALYTICS_DB_ALIAS", "analytics")

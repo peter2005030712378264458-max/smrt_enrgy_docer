@@ -68,6 +68,26 @@ class JobTests(unittest.TestCase):
         self.assertEqual(self.store.query('SELECT outcome FROM day_results WHERE profile_id=%s',
                                          (self.pid,),one=True)['outcome'], 'written')
 
+    def test_workstation_switches_with_active_profile(self):
+        from django.test import override_settings, RequestFactory
+        from apps.consumption.dashboard_queries import _metadata_db_alias
+        from apps.consumption.published import directory_middleware, DirectoryUnavailable
+        request = RequestFactory().get('/api/consumption/dashboard/filters/')
+        read = directory_middleware(lambda _: _metadata_db_alias())
+        with override_settings(ENERGY_METADATA_MODE='profile', ENERGY_METADATA_DB_ALIAS='source',
+                               ENERGY_DIRECTORY_DB_ALIAS='analytics'):
+            self.assertEqual(read(request), 'analytics')
+            self.store.query("UPDATE profiles SET active=false")
+            self.store.query("""INSERT INTO profiles(id,document,active,validated)
+                                VALUES ('original','{"connection":"paradigm"}',true,true)""")
+            self.assertEqual(read(request), 'source')
+            self.store.query("UPDATE profiles SET active=false")
+            self.store.query('UPDATE profiles SET active=true WHERE id=%s', (self.pid,))
+            self.assertEqual(read(request), 'analytics')
+            self.store.query('DELETE FROM directory_versions WHERE profile_id=%s', (self.pid,))
+            with self.assertRaises(DirectoryUnavailable):
+                read(request)
+
     def test_published_api(self):
         from django.test import override_settings
         from django.db import connections

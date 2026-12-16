@@ -3,7 +3,7 @@ from decimal import Decimal
 import os
 import unittest
 import psycopg
-from adapter.runner import refresh
+from adapter.runner import fingerprint, refresh
 from unittest.mock import patch
 
 from adapter.mapping import validate_profile, source_cte
@@ -46,6 +46,10 @@ class StageTests(unittest.TestCase):
                         rows = [conn.execute('SELECT * FROM student_schema.electricity_sensor_readings_'+table+
                                              ' ORDER BY bucket_start').fetchall() for table in ('hourly','daily')]
                         self.assertEqual(list(map(len, rows)), [48,2])
+                        # The provenance differs by source. Compare every measured
+                        # column, including both exact support integrals.
+                        self.assertEqual({r[-1] for r in rows[0]}, {fingerprint(s)})
+                        rows[0] = [r[:-1] for r in rows[0]]
                         self.assertIsNone(rows[1][-1][-1])
                         self.assertEqual(rows[1][0][-1], Decimal('1.5'))
                         if expected is None:

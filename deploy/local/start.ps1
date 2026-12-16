@@ -11,6 +11,8 @@ docker compose -p smart-energy-workstation -f docker-compose.local.yml run --rm 
 if ($LASTEXITCODE -ne 0) { throw 'Aggregate schema upgrade failed' }
 docker compose -p smart-energy-workstation -f docker-compose.local.yml run --rm --entrypoint python adapter -m adapter.local_setup
 if ($LASTEXITCODE -ne 0) { throw 'Control schema initialization failed' }
+docker compose -p smart-energy-workstation -f docker-compose.local.yml run --rm --no-deps adapter init-directory
+if ($LASTEXITCODE -ne 0) { throw 'Directory initialization failed' }
 docker compose -p smart-energy-workstation -f docker-compose.local.yml up -d
 if ($LASTEXITCODE -ne 0) { throw 'Application startup failed' }
 Start-Process 'https://localhost:8443/'

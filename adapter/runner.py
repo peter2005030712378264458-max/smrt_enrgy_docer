@@ -13,7 +13,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-from .model import DAILY_COLUMNS, HOURLY_COLUMNS, METRICS, Settings, build_rows, fill_missing_hours, day_windows, plan_window, table_parts
+from .model import DAILY_COLUMNS, HOURLY_COLUMNS, METRICS, SUPPORT_COLUMNS, Settings, build_rows, fill_missing_hours, day_windows, plan_window, table_parts
 from .queries import SOURCE_COLUMNS, hourly_query, insert_query, window_query
 from .mapping import column_types, source_capabilities, source_cte
 from psycopg import sql
@@ -116,6 +116,7 @@ def preflight(connection, name, columns, bucket_type=None):
             raise RefreshError(f"{name}: UNIQUE(bucket_start, sensor_name) or equivalent primary key is required")
     elif available["ts"]["typname"] != "timestamptz":
         raise RefreshError(f"{name}: source ts must be timestamp with time zone")
+    return available
 
 
 @contextmanager
@@ -295,7 +296,11 @@ def refresh(settings: Settings, *, start: date | None = None, end: date | None =
             raise ProfileIncompatible('Структура источника изменилась после предварительного расчёта. Выполните новый предварительный расчёт; прежние агрегаты сохранены.')
         if observe_source_schema is not None:
             observe_source_schema(capabilities['signature'])
-        preflight(target, settings.hourly_table, HOURLY_COLUMNS, "timestamptz")
+        available = preflight(target, settings.hourly_table, HOURLY_COLUMNS, "timestamptz")
+        # Older installations can still write before the explicit additive upgrade.
+        hourly_columns = HOURLY_COLUMNS
+        if settings.sample_seconds and all(name in available for name in SUPPORT_COLUMNS):
+            hourly_columns += SUPPORT_COLUMNS
         preflight(target, settings.daily_table, DAILY_COLUMNS, "date")
         with target_lock(target, settings):
             automatic = start is None
@@ -366,13 +371,18 @@ def refresh(settings: Settings, *, start: date | None = None, end: date | None =
                     hourly, daily = build_rows(stats, settings)
                     day = day_start.date()
                     if apply:
+                        if hourly_columns != HOURLY_COLUMNS:
+                            for row, item in zip(hourly, stats, strict=True):
+                                row.update(power_seconds_count=item.get('power_seconds_count') or 0,
+                                           power_seconds_sum=item.get('power_seconds_sum'),
+                                           coverage_profile=signature)
                         with write_guard(), target.transaction():
                             target.execute("SET LOCAL lock_timeout='5s'")
                             target.execute(window_query(settings.hourly_table), (day_start, day_end))
                             target.execute(window_query(settings.daily_table), (day, day+timedelta(days=1)))
                             with target.cursor() as cursor:
-                                cursor.executemany(insert_query(settings.hourly_table, HOURLY_COLUMNS),
-                                    [tuple(row[c] for c in HOURLY_COLUMNS) for row in hourly])
+                                cursor.executemany(insert_query(settings.hourly_table, hourly_columns),
+                                    [tuple(row[c] for c in hourly_columns) for row in hourly])
                                 cursor.executemany(insert_query(settings.daily_table, DAILY_COLUMNS),
                                     [tuple(row[c] for c in DAILY_COLUMNS) for row in daily])
                     skipped_dates.discard(day.isoformat())

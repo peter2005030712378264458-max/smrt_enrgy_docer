@@ -14,7 +14,7 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 from .mapping import column_types, source_cte, source_capabilities
-from .queries import hourly_query
+from .queries import hourly_query, table
 from .runner import fingerprint
 
 ZONE = ZoneInfo('Europe/Moscow')
@@ -59,12 +59,61 @@ def electrical_meters(controller, settings):
     return rows
 
 
-def read_day(settings, meters, day, now=None):
+def stored_hours(settings, meters, days):
+    """Fetch the exact requested hours in one snapshot, including nonadjacent dates."""
+    if settings.timezone != 'Europe/Moscow':
+        return None
+    hours = [datetime.combine(day, time(h), ZONE) for day in days for h in range(24)]
+    try:
+        with psycopg.connect(settings.target_dsn, autocommit=True, row_factory=dict_row,
+                             connect_timeout=5, options='-c default_transaction_read_only=on -c statement_timeout=10000') as c:
+            rows = c.execute(sql.SQL("""
+                SELECT bucket_start,sensor_name,points_count,power_seconds_sum,power_seconds_count
+                FROM {} WHERE bucket_start = ANY(%s)
+                  AND sensor_name = ANY(%s) AND coverage_profile = %s
+                  AND power_seconds_count BETWEEN 0 AND 3600
+                  AND (power_seconds_count > 0) = (power_seconds_sum IS NOT NULL)
+                ORDER BY bucket_start,sensor_name
+            """).format(table(settings.hourly_table)), (hours, list(meters), fingerprint(settings))).fetchall()
+    except (psycopg.errors.UndefinedColumn, psycopg.errors.UndefinedTable):
+        return None
+    expected = {(hour, m) for m in meters for hour in hours}
+    if len(rows) != len(expected) or {(r['bucket_start'], r['sensor_name']) for r in rows} != expected:
+        return None
+    # The writer materializes empty hours. The raw reader emits an hour only
+    # for a timestamp or a support interval carried over the hour boundary.
+    return [r for r in rows if r['points_count'] or r['power_seconds_count']]
+
+
+def stored_preview(settings, meters, days):
+    rows = stored_hours(settings, meters, days)
+    if rows is None:
+        return None
+    grouped = {d: [] for d in days}
+    for row in rows:
+        grouped[row['bucket_start'].astimezone(ZONE).date()].append(row)
+    result = []
+    for day in days:
+        begin = datetime.combine(day, time.min, ZONE)
+        result.extend(format_hours(grouped[day], day, begin, begin + timedelta(days=1), {}))
+    return {'state': 'ready', 'rows': result, 'as_of': datetime.now(ZONE).isoformat()}
+
+
+def read_day(settings, meters, day, now=None, *, deadline=None):
     now = (now or datetime.now(ZONE)).astimezone(ZONE)
     begin = datetime.combine(day, time.min, ZONE)
     end = min(begin + timedelta(days=1), now.replace(minute=0, second=0, microsecond=0))
     if end <= begin:
         return []
+    if day < now.date():
+        stored = stored_hours(settings, meters, [day])
+        if stored is not None:
+            return format_hours(stored, day, begin, end, {})
+    rows = source_hours(settings, meters, begin, end, deadline=deadline)
+    return format_hours(rows, day, begin, end, settings.profile.get('sensor_map', {}))
+
+
+def source_hours(settings, meters, begin, end, *, deadline=None, energy_only=True):
     mapping = settings.profile.get('sensor_map', {})
     raw_names = sorted({next((k for k,v in mapping.items() if v == m), m) for m in meters})
     from .sources import staging
@@ -73,17 +122,42 @@ def read_day(settings, meters, day, now=None):
         settings.source_dsn, autocommit=True, row_factory=dict_row, connect_timeout=8)
     with reader as c:
         c.execute('SET default_transaction_read_only=on')
-        c.execute("SET statement_timeout='15s'")
+        c.execute("SELECT set_config('statement_timeout', %s, false)",
+                  (f'{settings.statement_timeout_seconds}s',))
         c.execute('SET jit=off')
         types = staging.types_for(settings.profile) if mapped else column_types(c, settings.profile)
         if 'active_power_w_avg' not in source_capabilities(settings.profile, types)['available_metrics']:
             raise ValueError('В источнике нет общей активной мощности')
         source = sql.SQL('SELECT * FROM ({}) notification_source WHERE sensor_name = ANY({})').format(
             source_cte(settings.profile, types), sql.Literal(raw_names))
-        rows = c.execute(hourly_query(settings.source_table, source,
-            sample_seconds=settings.sample_seconds, window_seconds=settings.profile.get('window_seconds',10)),
-            {'start': begin-timedelta(seconds=float(settings.sample_seconds)), 'end': end,
-             'timezone':'Europe/Moscow'}).fetchall()
+        query = hourly_query(settings.source_table, source, sample_seconds=settings.sample_seconds,
+                             energy_only=energy_only)
+        lookback = timedelta(seconds=float(settings.sample_seconds))
+        # Bound sparse disk reads per statement. TEMP input has already been
+        # loaded for the entire day, so never rescan it for each slice.
+        split = (not mapped and types[settings.profile['columns']['ts']] == 'timestamptz'
+                 and lookback <= timedelta(hours=1))
+        span = timedelta(hours=2) if split else end - begin
+        rows = []
+        with c.transaction():
+            c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+            start = begin
+            while start < end:
+                if deadline is not None:
+                    remaining = int((deadline - clock.monotonic()) * 1000)
+                    if remaining <= 0:
+                        raise ValueError('Превышено время проверки источника')
+                    if remaining < settings.statement_timeout_seconds * 1000:
+                        c.execute("SELECT set_config('statement_timeout', %s, true)", (str(remaining),))
+                stop = min(start + span, end)
+                batch = c.execute(query, {'start': start-lookback, 'end': stop,
+                                          'timezone': 'Europe/Moscow'}).fetchall()
+                rows.extend(row for row in batch if start <= row['bucket_start'] < stop)
+                start = stop
+    return rows
+
+
+def format_hours(rows, day, begin, end, mapping):
     output, seen = [], set()
     for r in rows:
         if not begin <= r['bucket_start'] < end:
@@ -104,6 +178,7 @@ def read_day(settings, meters, day, now=None):
 class Reader:
     def __init__(self):
         self.lock = threading.Lock()
+        self.snapshot_slot = threading.BoundedSemaphore(1)
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='notification-reader')
         self.generation = secrets.token_hex(16)
         self.jobs = OrderedDict()
@@ -153,6 +228,18 @@ class Reader:
         allowed = {r['sensor_name'] for r in electrical_meters(controller, settings)}
         if not set(meters) <= allowed:
             raise ValueError('Выберите существующие электросчётчики')
+        # A complete historical request needs no raw I/O. It must not queue
+        # behind an unrelated slow source scan, or occupy a writer slot.
+        if days[-1] < now.date() and self.snapshot_slot.acquire(timeout=1):
+            try:
+                ready = stored_preview(settings, meters, days)
+            finally:
+                self.snapshot_slot.release()
+            if ready is not None:
+                with self.lock:
+                    if generation == self.generation:
+                        return ready
+                    return {'state': 'busy', 'detail': 'Профиль изменился. Повторите запрос.'}
         key = prefix + hashlib.sha256(json.dumps([signature,sorted(meters),[str(d) for d in days],
             now.replace(minute=0,second=0,microsecond=0).isoformat()]).encode()).hexdigest()
         with self.lock:
@@ -179,7 +266,7 @@ class Reader:
                 cached = self.daily.get(key)
                 ttl = 300 if day==now.date() else 600
                 if not cached or clock.monotonic()-cached[0] >= ttl:
-                    values = read_day(settings, meters, day, now)
+                    values = read_day(settings, meters, day, now, deadline=started + 600)
                     cached = (clock.monotonic(),values,datetime.now(ZONE).isoformat())
                     self.daily[key] = cached
                     while len(self.daily)>400 or sum(len(v[1]) for v in self.daily.values())>50000:

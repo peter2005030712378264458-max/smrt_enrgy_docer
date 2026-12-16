@@ -1,6 +1,6 @@
 # Подробный разбор `adapter/mapping.py`
 
-Разбор текущего кода на 01.11.2026. Исходный файл: [mapping.py](mapping.py).
+Разбор текущего кода на 01.11.2026. Исходный файл: [mapping.py](../../adapter/mapping.py).
 Примеры имён и значений ниже учебные: они объясняют формат, а не описывают
 фактические показания рабочей БД.
 
@@ -33,8 +33,8 @@ column_types() → source_capabilities() → source_cte()
 ```
 
 Профиль отдельно проверяет `validate_profile()`. Его сохранением и заданиями
-управляет [service.py](service.py). Группировка по часам и вычисление мощности
-находятся в [queries.py](queries.py), запись результатов — в [runner.py](runner.py).
+управляет [service.py](../../adapter/service.py). Группировка по часам и вычисление мощности
+находятся в [queries.py](../../adapter/queries.py), запись результатов — в [runner.py](../../adapter/runner.py).
 
 ## 2. Импорты: какие инструменты используются
 
@@ -46,7 +46,7 @@ column_types() → source_capabilities() → source_cte()
 | `ZoneInfo` | Проверять имена часовых поясов |
 | `psycopg` | Выполнять запросы и обрабатывать конкретные ошибки PostgreSQL |
 | `psycopg.sql` | Безопасно собирать SQL с динамическими именами таблиц и столбцов |
-| `table_parts` | Разбирать имя `схема.таблица`; функция импортируется из [model.py](model.py) |
+| `table_parts` | Разбирать имя `схема.таблица`; функция импортируется из [model.py](../../adapter/model.py) |
 
 ## 3. `FIELDS`: какие исходные показатели понимает адаптер
 
@@ -534,7 +534,7 @@ WHERE "measured_at" >= %(start)s
 | Вопрос | Где решается |
 | --- | --- |
 | Как получить названия, типы и предложения? | `mapping.py` |
-| Как показать карточки и применить предложение? | [ColumnMappingEditor.jsx](../Фронт/smart_energy/src/pages/aggregation/ColumnMappingEditor.jsx) и [AggregationPage.jsx](../Фронт/smart_energy/src/pages/aggregation/AggregationPage.jsx) |
+| Как показать карточки и применить предложение? | [ColumnMappingEditor.jsx](../../Фронт/smart_energy/src/pages/aggregation/ColumnMappingEditor.jsx) и [AggregationPage.jsx](../../Фронт/smart_energy/src/pages/aggregation/AggregationPage.jsx) |
 | Как проверить реальное покрытие, дубликаты и обязательные значения? | `runner.py` |
 | Как сложить фазы, получить часовые суммы и количества? | `queries.py` |
 | Как вычислить средние и энергию из этих сумм? | `model.py` |

@@ -112,7 +112,7 @@ docker compose -f docker-compose.yml -f docker-compose.notifications.yml up -d
 
 ## Код и API
 
-Основной код: [apps/notifications](Бэк/project_backend/apps/notifications).
+Основной код: [apps/notifications](../Бэк/project_backend/apps/notifications).
 Настройки и отчёты хранятся ORM в БД приложения. Суточные агрегаты читаются
 через существующее подключение `analytics`, без обращения к сырью на `.50`.
 

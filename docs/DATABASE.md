@@ -19,16 +19,16 @@
 Если задана `ENERGY_DIRECTORY_READER_ROLE`, существующая роль получает USAGE схемы и SELECT представления. Используйте отдельную роль без прав записи. Резервируйте таблицу вместе с управлением. Команда не меняет исходные данные или энергетические витрины.
 
 Фактическая Mermaid-модель семи используемых таблиц `paradigm_db` на `.50`,
-снятая из каталога PostgreSQL 01.11.2026: [ER-схема, типы и связи](docs/database/SOURCE50_SCHEMA.md).
+снятая из каталога PostgreSQL 01.11.2026: [ER-схема, типы и связи](database/SOURCE50_SCHEMA.md).
 В ней физические FK отделены от сопоставлений, выполняемых кодом приложения.
 
-> Актуальный контракт адаптера: см. раздел 14 и `adapter/README.md`. В агрегатах добавлены `<metric>_count`: средние используют число корректных значений конкретной метрики, а не общий `points_count`. Старые строки без счётчиков требуют проверенного пересчёта; веса не угадываются. Разделы со старой формулой ниже описывают прежний режим. Переход потребителей на сохранённый `energy_kwh` включается после проверки истории через `ENERGY_USE_STORED_ENERGY=1`.
+> Актуальный контракт адаптера: см. раздел 14 и `docs/adapter/README.md`. В агрегатах добавлены `<metric>_count`: средние используют число корректных значений конкретной метрики, а не общий `points_count`. Старые строки без счётчиков требуют проверенного пересчёта; веса не угадываются. Разделы со старой формулой ниже описывают прежний режим. Переход потребителей на сохранённый `energy_kwh` включается после проверки истории через `ENERGY_USE_STORED_ENERGY=1`.
 
 ## 1. Область описания
 
 Документ описывает взаимодействие приложения с базами данных по текущему коду Django, FastAPI, миграциям и конфигурации Docker Compose.
 
-Дополнительно учтены предоставленный `agg_taables.sql` и уточнение владельца проекта: исходные показания находятся в `paradigm_db.public.electricity_sensor_readings`, а `student.student_schema.electricity_sensor_readings` — их скопированная таблица. Для перехода агрегаций на исходник подготовлены [SQL-скрипты и порядок проверки производительности](sql/README.md); их наличие не означает, что они уже установлены в рабочей БД.
+Дополнительно учтены предоставленный `agg_taables.sql` и уточнение владельца проекта: исходные показания находятся в `paradigm_db.public.electricity_sensor_readings`, а `student.student_schema.electricity_sensor_readings` — их скопированная таблица. Для перехода агрегаций на исходник подготовлены SQL-скрипты и порядок проверки производительности; их наличие не означает, что они уже установлены в рабочей БД.
 
 Основная СУБД — **PostgreSQL**. В стандартной конфигурации приложение использует **две логические базы данных**:
 
@@ -312,7 +312,7 @@ SUM(points_count для строк с непустым значением пок
 
 **Для чего предусмотрена:** хранение исходных электрических показаний до часовой и суточной агрегации. Имя задаётся через `ENERGY_POWER_TABLE`, по умолчанию без схемы: `electricity_sensor_readings`.
 
-По уточнению владельца проекта, оригинал — `paradigm_db.public.electricity_sensor_readings`, а таблица `student.student_schema.electricity_sensor_readings` является копией. Прежний пересчёт использовал копию. Подготовленный [FDW-пересчёт](sql/README.md) читает оригинал через foreign table `student.energy_source.electricity_sensor_readings`, не копируя сырые строки в `student`.
+По уточнению владельца проекта, оригинал — `paradigm_db.public.electricity_sensor_readings`, а таблица `student.student_schema.electricity_sensor_readings` является копией. Прежний пересчёт использовал копию. Подготовленный FDW-пересчёт читает оригинал через foreign table `student.energy_source.electricity_sensor_readings`, не копируя сырые строки в `student`.
 
 В `dashboard_queries.py` сохранён SQL для приведения сырых показаний к именам метрик приложения. Однако все текущие вызовы построения метаданных явно передают `include_power_readings=False`, а числовые показатели API читаются из агрегатов. Поэтому сырая таблица **не является текущим источником данных обработчиков дашборда**.
 
@@ -563,7 +563,7 @@ SUM(points_count для строк с непустым значением пок
 
 ## 12. Отличия от прежних описаний и границы достоверности
 
-В `Бэк/project_backend/docs/adr/ADR-04-database.md` описана одна общая PostgreSQL-база. Текущие `config/settings.py` и `.env.example` задают две базы — `paradigm_db` и `student`; именно эта конфигурация отражена здесь.
+В `docs/Бэк/project_backend/docs/adr/ADR-04-database.md` описана одна общая PostgreSQL-база. Текущие `config/settings.py` и `.env.example` задают две базы — `paradigm_db` и `student`; именно эта конфигурация отражена здесь.
 
 В репозитории не обнаружено оснований считать, что приложение использует отдельные постоянные таблицы результатов аналитики, отчётов, тарифов, уведомлений, файлов, выключателей или потребителей. Потребители и выключатели в ответах строятся из структурных справочников. Z-таблица критических значений читается из файла `app/data/standard_normal_cdf.csv`, а не из PostgreSQL.
 
@@ -573,18 +573,18 @@ SUM(points_count для строк с непустым значением пок
 
 ## 13. Исходники для проверки и обновления документа
 
-- [Подключения Django и имена таблиц](Бэк/project_backend/config/settings.py).
-- [Пример окружения Django](Бэк/project_backend/.env.example).
-- [SQL дашборда и связи справочников](Бэк/project_backend/apps/consumption/dashboard_queries.py).
-- [Обёртка доступа к подключениям Django](Бэк/project_backend/apps/consumption/dashboard_db.py).
-- [Проксирование сравнения периодов и выбор счётчиков](Бэк/project_backend/apps/consumption/analytics_views.py).
-- [Модель пользователя](Бэк/project_backend/apps/users/models.py) и [начальная миграция](Бэк/project_backend/apps/users/migrations/0001_initial.py).
-- [Регистрация и JWT-сценарии](Бэк/project_backend/apps/users/views.py), [сериализатор регистрации](Бэк/project_backend/apps/users/serializers.py).
-- [Команда создания индексов](Бэк/project_backend/apps/consumption/management/commands/ensure_energy_indexes.py).
-- [Настройки FastAPI](<Аналитический сервис/Analytical_service/app/core/config.py>).
-- [Подключение FastAPI к PostgreSQL](<Аналитический сервис/Analytical_service/app/db/postgres.py>).
-- [SQL статистики по периодам](<Аналитический сервис/Analytical_service/app/services/period_comparison.py>).
-- [Docker Compose](docker-compose.yml) и [инструкция локального развёртывания](deploy/LOCAL_DEPLOYMENT.md).
+- [Подключения Django и имена таблиц](../Бэк/project_backend/config/settings.py).
+- [Пример окружения Django](../Бэк/project_backend/.env.example).
+- [SQL дашборда и связи справочников](../Бэк/project_backend/apps/consumption/dashboard_queries.py).
+- [Обёртка доступа к подключениям Django](../Бэк/project_backend/apps/consumption/dashboard_db.py).
+- [Проксирование сравнения периодов и выбор счётчиков](../Бэк/project_backend/apps/consumption/analytics_views.py).
+- [Модель пользователя](../Бэк/project_backend/apps/users/models.py) и [начальная миграция](../Бэк/project_backend/apps/users/migrations/0001_initial.py).
+- [Регистрация и JWT-сценарии](../Бэк/project_backend/apps/users/views.py), [сериализатор регистрации](../Бэк/project_backend/apps/users/serializers.py).
+- [Команда создания индексов](../Бэк/project_backend/apps/consumption/management/commands/ensure_energy_indexes.py).
+- [Настройки FastAPI](<../Аналитический сервис/Analytical_service/app/core/config.py>).
+- [Подключение FastAPI к PostgreSQL](<../Аналитический сервис/Analytical_service/app/db/postgres.py>).
+- [SQL статистики по периодам](<../Аналитический сервис/Analytical_service/app/services/period_comparison.py>).
+- [Docker Compose](../docker-compose.yml) и [инструкция локального развёртывания](deploy/LOCAL_DEPLOYMENT.md).
 
 ## 14. Адаптер-сервис и служебное состояние
 

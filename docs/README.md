@@ -4,15 +4,19 @@
 
 # Smart Energy — запуск и доступ к сайту
 
-Подробные руководства собраны в папке [manuals](manuals/README.md):
-[установка](manuals/INSTALLATION.md), [работа пользователя](manuals/USER_GUIDE.md),
-[администрирование](manuals/ADMIN_GUIDE.md).
+Подробные руководства собраны в папке [manuals](manuals/):
+[установка](manuals/INSTALLATION.pdf), [работа пользователя](manuals/USER_GUIDE.pdf),
+[администрирование](manuals/ADMIN_GUIDE.pdf).
+
+Версии Word для редактирования — [установка](manuals/INSTALLATION.docx), [руководство пользователя](manuals/USER_GUIDE.docx) и [руководство администратора](manuals/ADMIN_GUIDE.docx).
+
+[Сценарий демонстрации](manuals/DEMONSTRATION.md).
 
 Вместо «Потребления по дням недели» на главной странице доступна
-[годовая карта полноты электросчётчиков](manuals/USER_GUIDE.md#35-годовая-карта-полноты).
+[годовая карта полноты электросчётчиков](manuals/USER_GUIDE.pdf#page=3).
 Она читает исходные данные в фоне. На рабочем ПК статистика хранится в SQLite,
 на ВМ — в отдельной схеме существующей PostgreSQL `student`.
-[План и хранение](docs/specs/device-completeness-calendar/plan.md)
+[План и хранение](specs/device-completeness-calendar/plan.md)
 
 Приложение и его база данных работают на **193.232.208.42**.
 Сырые показания и справочники читаются с **193.232.208.50**.
@@ -131,7 +135,7 @@ docker compose -p smart-energy-vm42-access --env-file deploy/vm42/.env -f docker
 Туннель внешнего пользователя работает на его ПК. Это два разных соединения.
 
 Структура используемых таблиц источника на `.50`, типы, ключи и связи —
-в [Mermaid-схеме базы paradigm_db](docs/database/SOURCE50_SCHEMA.md).
+в [Mermaid-схеме базы paradigm_db](database/SOURCE50_SCHEMA.md).
 
 Только frontend доступен по сети на порту `8443`. БД, Django, FastAPI и
 адаптер нового развёртывания слушают `127.0.0.1` на ВМ.

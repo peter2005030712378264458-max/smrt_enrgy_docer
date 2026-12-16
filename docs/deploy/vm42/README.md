@@ -22,7 +22,7 @@
 Календарь полноты на ВМ использует **существующую PostgreSQL 17 (`student`)**.
 `start.sh` явно подготавливает отдельную схему `adapter_calendar_cache`.
 Календарь заполняет её в фоне через существующий проверенный профиль.
-[Поставка календаря](../../docs/specs/device-completeness-calendar/DEPLOYMENT.md)
+[Поставка календаря](../../specs/device-completeness-calendar/DEPLOYMENT.md)
 
 Развёртывание подготовлено в `/home/collective/smart-energy-vm42` на `.42`.
 На ПК проект остаётся в обычном рабочем каталоге. Конфигурация локального
